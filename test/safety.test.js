@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assertPublicUrl, fetchText, isPrivateIp, isPrivateHostLiteral } from '../server/sites/web.js';
 import { recipientCheck, registrableDomain } from '../server/agents/sender.js';
+import { truthProblems } from '../server/agents/truth.js';
 import { upsertPosting } from '../server/jobs.js';
 import { getFacts } from '../server/facts.js';
 import { saveSite, getSite } from '../server/sites/index.js';
@@ -174,4 +175,21 @@ test('a digit in the posting company name (1Password, 3M) does not fail the trut
   const facts = normFacts({ experience: [{ company: 'Acme', title: 'Dev', start: '2023', end: '' }] });
   const draft = { resume: { summary: 'I want to join 1Password.' }, letter: { subject: 's', body: 'b' } };
   assert.equal(truthCheck(facts, draft, { company: '1Password', title: 'Dev', description: 'x' }).length, 0);
+});
+
+test('truth: a real skill that ends a sentence is not read as an invented name', () => {
+  const facts = { contact: { name: 'Y' }, experience: [], education: [], skills: [{ name: 'PostgreSQL' }, { name: 'Docker' }], projects: [], certificates: [], languages: [] };
+  const job = { company: 'Atlas', title: 'Dev', location: 'Casablanca', description: '' };
+  const issues = (body) => truthProblems(facts, { resume: {}, letter: { subject: 's', body } }, job).map((p) => p.issue);
+  assert.deepEqual(issues('Je travaille avec PostgreSQL.\n\nJe suis disponible.'), []);
+  assert.deepEqual(issues('I work with Docker. Please call me.'), []);
+  assert.equal(issues('I spent years at Google.').length, 1);
+});
+
+test('truth: names with accents (Fès, Société Générale) are read whole, not cut at the accent', () => {
+  const facts = { contact: { name: 'Y' }, experience: [{ title: 'Dev', company: 'Société Générale', location: 'Kénitra', start: '2024', end: '2025', bullets: [] }], education: [], skills: [], projects: [], certificates: [], languages: [] };
+  const job = { company: 'Fès Cloud Systems', title: 'Backend', location: 'Fès', description: '' };
+  const issues = (body) => truthProblems(facts, { resume: {}, letter: { subject: 's', body } }, job).map((p) => p.issue);
+  assert.deepEqual(issues('Je candidate chez Fès Cloud Systems, après mon stage chez Société Générale à Kénitra.'), []);
+  assert.equal(issues('Ancien stagiaire chez Crédit Agricole.').length, 1);
 });

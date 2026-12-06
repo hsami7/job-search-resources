@@ -13,7 +13,7 @@ const endOf = (v) => (PRESENT.has(norm(v)) ? '' : norm(v));
 const escapeRe = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const DEGREE_WORDS = /\b(?:ph\.?d|doctorate|doctorat|master(?:'?s)?|m\.?sc|mba|bachelor(?:'?s)?|b\.?sc|licence|dipl[oô]me|ing[ée]nieur)\b/giu;
 // "at Google", "from MIT", "chez Capgemini": a capitalised name right after a linking word.
-const ENTITY_AFTER = /\b(?:[Aa]t|[Ff]rom|[Cc]hez|[Dd]e|[Dd]u|[Ww]ith|[Aa]vec|[Ff]or|[Pp]our)\s+((?:[A-Z][\w&.'-]*)(?:\s+[A-Z][\w&.'-]*){0,3})/gu;
+const ENTITY_AFTER = /\b(?:[Aa]t|[Ff]rom|[Cc]hez|[Dd]e|[Dd]u|[Ww]ith|[Aa]vec|[Ff]or|[Pp]our)[ \t]+((?:\p{Lu}[\p{L}\p{N}_&.'-]*)(?:[ \t]+\p{Lu}[\p{L}\p{N}_&.'-]*){0,3})/gu;
 const ENTITY_STOP = new Set(['the', 'your', 'my', 'our', 'this', 'that', 'these', 'those', 'a', 'an', 'all', 'every', 'each', 'both', 'me', 'you', 'we', 'us',
   'it', 'his', 'her', 'their', 'i', 'la', 'le', 'les', 'un', 'une', 'votre', 'notre', 'mon', 'ma', 'mes', 'vos', 'nos', 'ce', 'cette', 'ces', 'vous', 'nous',
   'je', 'moi', 'team', 'équipe', 'equipe', 'company', 'entreprise', 'dear', 'best', 'kind', 'regards', 'sincerely', 'cordialement', 'monsieur', 'madame']);
@@ -82,7 +82,10 @@ export function truthProblems(facts, draft, job = null) {
     if (!degreeFacts.includes(key)) add(`The text claims "${m}", which is not among your education facts.`, 'Remove the degree claim or use only degrees from the facts.');
   }
   for (const phrase of new Set([...claimText.matchAll(ENTITY_AFTER)].map((x) => x[1].trim()))) {
-    const tokens = phrase.split(/\s+/).filter((t) => !ENTITY_STOP.has(t.toLowerCase()));
+    // A name ends where its sentence ends: "with Docker. Please" names Docker only.
+    const raw = phrase.split(/\s+/);
+    const cut = raw.findIndex((t) => /[.,;:!?]$/.test(t));
+    const tokens = (cut < 0 ? raw : raw.slice(0, cut + 1)).map((t) => t.replace(/[.,;:!?]+$/, '')).filter((t) => t && !ENTITY_STOP.has(t.toLowerCase()));
     if (tokens.length && !tokens.some(known)) add(`"${phrase}" is named in the text but is not in your facts or the posting.`, 'Remove it or use only employers, schools and places from the facts.');
   }
 

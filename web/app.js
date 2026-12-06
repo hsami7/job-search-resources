@@ -127,8 +127,6 @@ async function home() {
   const sitesRes = await api('/api/sites');
   if (sitesRes.ok && !sitesRes.body.sites.some((x) => x.enabled)) setup.push(h('li', {}, h('a', { href: '#/sites', text: t('setupSites') })));
   const inboxRes = await api('/api/inbox');
-  const mailRes = await api(`/api/applications/${encodeURIComponent(id)}/mail`);
-  const mails = mailRes.ok ? mailRes.body.messages : [];
   const controlRes = await api('/api/takeovers');
   const controls = controlRes.ok ? controlRes.body.sessions : [];
   const followRes = s.followUpsDue ? await api('/api/followups') : null;
@@ -300,6 +298,8 @@ async function applicationDetail(id) {
   const cost = runs.reduce((sum, r) => sum + (r.cost ?? 0), 0);
   const controlRes = await api('/api/takeovers');
   const control = controlRes.ok ? controlRes.body.sessions.find((c) => c.applicationId === id) : null;
+  const mailRes = await api(`/api/applications/${encodeURIComponent(id)}/mail`);
+  const mails = mailRes.ok ? mailRes.body.messages : [];
   const editable = !['sent', 'writing', 'sending'].includes(app.status);
   // While the agents work, refresh this screen until the status changes.
   if (['writing', 'sending'].includes(app.status)) {
