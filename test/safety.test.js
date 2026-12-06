@@ -169,3 +169,9 @@ test('truth check catches invented degrees and employers in free text', () => {
 test('Arabic names are not erased when jobs are compared', () => {
   assert.notEqual(dedupeKeyOf({ company: 'شركة أ', title: 'مهندس', location: 'الدار البيضاء' }), dedupeKeyOf({ company: 'شركة ب', title: 'مدير', location: 'الرباط' }));
 });
+
+test('a digit in the posting company name (1Password, 3M) does not fail the truth check', () => {
+  const facts = normFacts({ experience: [{ company: 'Acme', title: 'Dev', start: '2023', end: '' }] });
+  const draft = { resume: { summary: 'I want to join 1Password.' }, letter: { subject: 's', body: 'b' } };
+  assert.equal(truthCheck(facts, draft, { company: '1Password', title: 'Dev', description: 'x' }).length, 0);
+});

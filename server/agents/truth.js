@@ -89,7 +89,7 @@ export function truthProblems(facts, draft, job = null) {
   // Numbers must come from your facts (not skill levels), the posting, or be a
   // count of years you can back with your own dates.
   const factNumbers = new Set(JSON.stringify({ ...facts, skills: facts.skills.map((s) => s.name) }).match(/\d+(?:[.,]\d+)?/g) ?? []);
-  const postingNumbers = new Set(`${job?.title ?? ''} ${job?.description ?? ''} ${job?.salary ?? ''}`.match(/\d+(?:[.,]\d+)?/g) ?? []);
+  const postingNumbers = new Set(`${job?.company ?? ''} ${job?.title ?? ''} ${job?.description ?? ''} ${job?.salary ?? ''}`.match(/\d+(?:[.,]\d+)?/g) ?? []);
   const years = experienceYears(facts);
   for (const n of new Set(claimText.match(/\d+(?:[.,]\d+)?%?/g) ?? [])) {
     const bare = n.replace(/%$/, '');
