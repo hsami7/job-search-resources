@@ -17,7 +17,7 @@ Score each check from 0 to 10:
 - format: clear structure, concise bullets, letter 150-400 words with a subject.
 List every problem with a concrete fix the writer can apply. Do not ask for facts that are not in <facts>.
 Return only JSON: {"scores":{"truth":0,"fit":0,"keywords":0,"language":0,"format":0},"problems":[{"area":"truth|fit|keywords|language|format","issue":"","fix":""}],"summary":""}`;
-  const user = `<facts>\n${JSON.stringify({ ...facts, contact: undefined, reviewed: undefined })}\n</facts>\n\n${untrusted('posting', JSON.stringify({
+  const user = `<facts>\n${JSON.stringify({ ...facts, contact: undefined, reviewed: undefined, minSalary: undefined, answers: undefined })}\n</facts>\n\n${untrusted('posting', JSON.stringify({
     title: job.title, company: job.company, description: job.description.slice(0, 12_000), skills: job.skills,
   }))}\n\n<application>\n${JSON.stringify({ resume: draft.resume, letter: draft.letter, language: draft.language })}\n</application>`;
   return { system, user };

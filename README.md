@@ -17,7 +17,7 @@ The full spec is in [SPEC.md](SPEC.md); the site list and how each one is read i
 ```bash
 npm install
 npm start            # http://127.0.0.1:4320
-npm test             # 55 tests, offline (fake AI vendor, fake mail, fake PDF, fake browser tab, RFC push vectors)
+npm test             # 87 tests, offline (fake AI vendor, fake mail, fake PDF, fake browser tab, RFC push vectors)
 ```
 
 Needs Node 24+ (built-in `node:sqlite`; `.node-version` pins 26.12.0) and Chrome, Chromium or Brave

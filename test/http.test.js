@@ -97,15 +97,15 @@ test('tailnet access: wrong host 403, no session 401, token makes a random sessi
   assert.equal(login.statusCode, 302);
   const cookie = login.headers['set-cookie'][0];
   assert.doesNotMatch(cookie, /secret-token-123/, 'the token itself is never the cookie');
-  assert.match(cookie, /HttpOnly; Secure; SameSite=Lax; Max-Age=15552000/);
+  assert.match(cookie, /HttpOnly; Secure; SameSite=Lax; Max-Age=2592000/);
   const sid = cookie.split(';')[0];
   assert.equal((await get('/api/health', { host: 'pc.tail.ts.net', cookie: sid })).statusCode, 200);
-  // A session older than a month is renewed on use, so an active device never expires.
-  ctx.db.prepare('UPDATE sessions SET expires_at = ?').run(new Date(Date.now() + 20 * 86_400_000).toISOString());
+  // A session with under 20 days left is renewed on use, so an active device never expires.
+  ctx.db.prepare('UPDATE sessions SET expires_at = ?').run(new Date(Date.now() + 10 * 86_400_000).toISOString());
   const renewed = await get('/api/health', { host: 'pc.tail.ts.net', cookie: sid });
   assert.equal(renewed.statusCode, 200);
-  assert.match(renewed.headers['set-cookie']?.[0] ?? '', /Max-Age=15552000/);
-  assert.ok(ctx.db.prepare('SELECT expires_at FROM sessions WHERE id = ?').get(sid.split('=')[1]).expires_at > new Date(Date.now() + 170 * 86_400_000).toISOString());
+  assert.match(renewed.headers['set-cookie']?.[0] ?? '', /Max-Age=2592000/);
+  assert.ok(ctx.db.prepare('SELECT expires_at FROM sessions WHERE id = ?').get(sid.split('=')[1]).expires_at > new Date(Date.now() + 25 * 86_400_000).toISOString());
   assert.equal((await get('/api/health', { host: 'pc.tail.ts.net', cookie: 'jp_sid=forged' })).statusCode, 401);
   // A phone session can never read the token; signing out ends the session.
   assert.equal((await get('/api/access', { host: 'pc.tail.ts.net', cookie: sid })).statusCode, 403);

@@ -54,7 +54,6 @@ export async function runSearch({ db, deps, query, location = '', kind = 'any', 
       };
       const postings = await searchSite(site, { query: q, location, forceBrowser }, { ...deps, retry });
       for (const p of postings) {
-        if (kind !== 'any') p.kind = p.kind ?? kind;
         const result = upsertPosting(db, site.id, p, { facts, weights });
         if (!result) continue;
         entry.found += 1;

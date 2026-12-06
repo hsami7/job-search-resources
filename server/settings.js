@@ -7,8 +7,8 @@ export const DEFAULTS = Object.freeze({
   schedule: { enabled: false, time: '', queries: [] },
   lastDailyRun: '',
   dailyAttempts: { date: '', count: 0 },
-  // null = no limit. autoWrite: start the Writer for every match >= minScore after a search.
-  limits: { dailySpend: null, dailyApplications: null, maxRounds: 5, minScore: 60, autoWrite: true },
+  // Spend is in dollars. null = no limit (only on purpose; unattended writing refuses to start without a spend cap). autoWrite: start the Writer for every match >= minScore after a search.
+  limits: { dailySpend: 2, dailyApplications: 10, maxRounds: 5, minScore: 60, autoWrite: true, maxAutoStart: 10 },
   agents: {
     scout: { providerId: '', model: '' },
     writer: { providerId: '', model: '' },

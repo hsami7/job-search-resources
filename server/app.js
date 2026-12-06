@@ -6,6 +6,7 @@ import { readBody, readJson, sendFile, sendJson, serveStatic } from './http.js';
 import { verifyEvents, listEvents } from './events.js';
 import { getFacts, saveFacts } from './facts.js';
 import { MAX_RESUME_BYTES, latestResume, storeResume } from './resume.js';
+import { importPosting } from './import.js';
 import { JOB_STATES, deleteJob, dueFollowUps, getJob, listJobs, rescoreAll, updateJob, upsertPosting } from './jobs.js';
 import { allSettings, getSetting, setSetting } from './settings.js';
 import { AiNotConfigured, LimitReached, PROVIDER_PRESETS, deleteProvider, listProviders, saveProvider, spentToday } from './ai.js';
@@ -19,6 +20,7 @@ import { recipientCheck, sentToday } from './agents/sender.js';
 export function createApp(ctx) {
   const { db, ai, secrets, browser, inbox, pipeline, mailbox, takeover, push, webDir, artifactsDir, access, log = defaultLog } = ctx;
   const searchQueue = ctx.searchQueue ?? createSearchQueue();
+  const importFetch = ctx.fetchImpl; // tests only; production fetches with the address guard
   const searches = new Map(); // live progress of running searches
 
   const routes = [];
@@ -87,6 +89,10 @@ export function createApp(ctx) {
     const result = upsertPosting(db, 'manual', body.job ?? {}, { facts: getFacts(db).facts, weights: getSetting(db, 'weights') });
     if (!result) return [422, { error: 'title_required' }];
     return [200, result];
+  });
+  route('POST', /^\/api\/jobs\/import$/, async (req) => {
+    const result = await importPosting(db, { url: (await readJson(req)).url, facts: getFacts(db).facts, weights: getSetting(db, 'weights'), fetchImpl: importFetch });
+    return result.error ? [422, result] : [200, result];
   });
   route('GET', /^\/api\/jobs\/([\w-]+)$/, (req, res, url, [id]) => {
     const job = getJob(db, id);
@@ -346,6 +352,7 @@ export function createApp(ctx) {
       setSetting(db, 'limits', {
         dailySpend: spend, dailyApplications: apps == null ? null : Math.round(apps),
         maxRounds: Math.round(num(l.maxRounds, 1, 20) ?? 5), minScore: Math.round(num(l.minScore, 0, 100) ?? 60), autoWrite: l.autoWrite !== false,
+        maxAutoStart: Math.round(num(l.maxAutoStart, 1, 100) ?? 10),
       });
     }
     if (input.agents) {

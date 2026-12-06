@@ -45,7 +45,7 @@ export async function storeResume(db, { buffer, filename, artifactsDir }) {
     logEvent(db, 'resume.text_failed', sha256, { error: String(error?.message ?? error).slice(0, 200) });
   }
   db.prepare(`INSERT INTO resumes (sha256, filename, bytes, content_type, path, text, stored_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (sha256) DO UPDATE SET text = excluded.text`)
+    VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (sha256) DO UPDATE SET text = excluded.text, filename = excluded.filename, stored_at = excluded.stored_at`)
     .run(sha256, name, buffer.length, checked.contentType, file, text, now());
   logEvent(db, 'resume.stored', sha256, { filename: name, bytes: buffer.length, chars: text.length });
   return { status: 'ok', resume: { sha256, filename: name, bytes: buffer.length, chars: text.length }, text };

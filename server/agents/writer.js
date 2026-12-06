@@ -17,6 +17,9 @@ const SHAPE = `{
   "changes": "one or two sentences on what you changed since the last round"
 }`;
 
+// Reviewer notes can quote the posting; angle brackets are dropped so they cannot close a fence.
+const plain = (v) => String(v ?? '').replace(/[<>]/g, '').slice(0, 600);
+
 export function writerPrompt({ facts, job, feedback, language, tone, round }) {
   const lang = language === 'auto' ? (job.language || 'the language of the posting (English or French)') : language === 'fr' ? 'French' : 'English';
   const system = `You write a resume and a cover letter for one job or internship application.
@@ -43,9 +46,9 @@ ${SHAPE}`;
     salary: job.salary, skills: job.skills, description: job.description.slice(0, 12_000),
   });
   const notes = feedback?.length
-    ? `\n\nRound ${round}. The reviewer rejected the last version. Fix every point:\n${feedback.map((p, i) => `${i + 1}. [${p.area}] ${p.issue} -> ${p.fix}`).join('\n')}`
+    ? `\n\nRound ${round}. The reviewer rejected the last version. Fix every point:\n${feedback.map((p, i) => `${i + 1}. [${p.area}] ${plain(p.issue)} -> ${plain(p.fix)}`).join('\n')}`
     : '';
-  const user = `<facts>\n${JSON.stringify({ ...facts, contact: undefined, reviewed: undefined })}\n</facts>\n\n${untrusted('posting', posting)}${notes}`;
+  const user = `<facts>\n${JSON.stringify({ ...facts, contact: undefined, reviewed: undefined, minSalary: undefined, answers: undefined })}\n</facts>\n\n${untrusted('posting', posting)}${notes}`;
   return { system, user };
 }
 

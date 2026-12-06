@@ -27,7 +27,7 @@ const BOARD_DOMAINS = new Set(['remotive.com', 'arbeitnow.com', 'remoteok.com', 
   'linkedin.com', 'indeed.com', 'glassdoor.com', 'welcometothejungle.com', 'wellfound.com', 'angel.co', 'weworkremotely.com', 'internshala.com',
   'rekrute.com', 'emploi.ma', 'bayt.com', 'dreamjob.ma', 'optioncarriere.ma', 'marocannonces.com', 'alwadifa-maroc.com', 'anapec.org',
   'monster.com', 'ziprecruiter.com', 'jooble.org', 'adzuna.com', 'talent.com', 'jobrapido.com', 'careerjet.com', 'google.com', 'facebook.com']);
-const NAME_NOISE = new Set(['group', 'groupe', 'corp', 'inc', 'llc', 'ltd', 'sa', 'sarl', 'sas', 'plc', 'gmbh', 'co', 'company']);
+const NAME_NOISE = new Set(['group', 'groupe', 'corp', 'inc', 'llc', 'ltd', 'sa', 'sarl', 'sas', 'plc', 'gmbh', 'co', 'company', 'maroc', 'morocco']);
 const squash = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]/gu, '');
 
 // Auto-send only to an address that clearly belongs to the employer: the same
@@ -45,7 +45,7 @@ export function recipientCheck(job) {
   const own = (() => { try { return registrableDomain(new URL(job.applyUrl).hostname); } catch { return ''; } })();
   if (own && !BOARD_DOMAINS.has(own) && own === reg) return { trusted: true, code: 'rc_same_domain', reason: 'same domain as the posting' };
   // The domain label must equal the company name, optionally plus a legal suffix such as "group".
-  const company = squash(job.company);
+  const company = String(job.company ?? '').split(/[\s,]+/).filter((w) => !NAME_NOISE.has(squash(w))).map(squash).join('') || squash(job.company);
   const parts = reg.split('.')[0].split(/[-_]/).map(squash).filter(Boolean);
   const core = parts.filter((p) => !NAME_NOISE.has(p)).join('');
   if (company.length >= 2 && (core === company || squash(reg.split('.')[0]) === company)) return { trusted: true, code: 'rc_company', reason: 'the email domain matches the company name' };
@@ -92,6 +92,22 @@ export async function sendEmail({ db, secrets, transportFactory = nodemailer.cre
   return { messageId: info.messageId ?? '', threadId: '' };
 }
 
+const COUNTRY_NAMES = new Set(['maroc', 'morocco', 'المغرب']);
+const AFFIRMATIVE = /citoyen|citizen|national|\boui\b|\byes\b|authori[sz]ed|aucun (permis|visa)|no (permit|visa|sponsorship)|pas besoin|not (required|needed)|sans permis/i;
+
+// Pure: which option of a drop-down your own facts answer, or '' when they do not (you decide then).
+export function chooseOption({ hint, options }, facts) {
+  const opts = (options ?? []).map((o) => String(o).trim()).filter((o) => o && !/^(select|choose|choisir|s[ée]lectionn|please|--|—)/i.test(o));
+  const find = (...values) => { for (const v of values) { const n = squash(v); if (n) { const hit = opts.find((o) => squash(o) === n); if (hit) return hit; } } return ''; };
+  const a = facts.answers ?? {};
+  if (/authori[sz]ed|legally|work permit|permis de travail|right to work|eligible to work|autoris/i.test(hint)) return a.workPermit && AFFIRMATIVE.test(a.workPermit) ? find('Yes', 'Oui') : '';
+  if (/country|pays/i.test(hint)) return find(facts.contact.country, ...(COUNTRY_NAMES.has(squash(facts.contact.country)) ? ['Morocco', 'Maroc', 'المغرب'] : []));
+  if (/\bcity\b|ville/i.test(hint)) return find(facts.contact.city);
+  if (/notice|pr[ée]avis/i.test(hint)) return find(a.noticePeriod);
+  if (/availab|disponib|start date/i.test(hint)) return find(a.availability);
+  return '';
+}
+
 // Field guesses from label, name, id, placeholder and aria-label.
 const FIELD_RULES = [
   { re: /first.?name|pr[ée]nom|given/i, value: (f) => f.contact.name.split(' ')[0] },
@@ -103,6 +119,7 @@ const FIELD_RULES = [
   { re: /github/i, value: (f) => f.contact.github },
   { re: /website|portfolio|site web/i, value: (f) => f.contact.website },
   { re: /\bcity\b|ville|location/i, value: (f) => f.contact.city },
+  { re: /salary|salaire|pr[ée]tention|compensation/i, value: (f) => f.minSalary },
   { re: /notice|pr[ée]avis/i, value: (f) => f.answers.noticePeriod },
   { re: /availab|disponib|start date/i, value: (f) => f.answers.availability },
   { re: /work permit|authori[sz]ed|visa|permis/i, value: (f) => f.answers.workPermit },
@@ -111,8 +128,23 @@ const FIELD_RULES = [
 // Fills what your facts can answer on an already-open page. Only visible
 // fields; your CV goes only into a CV/resume upload (or the single file field
 // when there is just one). Everything it cannot answer is listed for you.
-export async function prefillForm(page, { facts, draft, pdfPath }) {
+// A posting page often has only an "Apply" link; the form is one click behind it.
+async function followApplyLink(page) {
+  const inputs = await page.$$eval('input, textarea, select', (nodes) => nodes.filter((n) => !['hidden', 'submit', 'button', 'search', 'image'].includes((n.getAttribute('type') || '').toLowerCase()) && n.getBoundingClientRect().width > 0).length).catch(() => null);
+  if (typeof inputs !== 'number' || inputs >= 3) return false;
+  const label = /^\s*(apply( now| here| for this job| to this job)?|postuler( maintenant)?|candidater|je postule|apply & upload)\s*$/i;
+  const link = page.getByRole('link', { name: label }).first();
+  if (!(await link.count())) return false;
+  const href = await link.getAttribute('href').catch(() => null);
+  if (href && /^(https?:|\/|\.)/.test(href)) await page.goto(new URL(href, page.url()).href, { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {});
+  else await link.click({ timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(1500);
+  return true;
+}
+
+export async function prefillForm(page, { facts, draft, pdfPath, letterPath }) {
   await page.waitForTimeout(2000);
+  await followApplyLink(page).catch(() => false);
   const fields = await page.$$eval('input, textarea, select', (nodes) => nodes.map((n, i) => {
     n.setAttribute('data-jobpilot', String(i));
     const label = (n.id && document.querySelector(`label[for="${CSS.escape(n.id)}"]`)?.textContent) || n.closest('label')?.textContent || '';
@@ -122,7 +154,7 @@ export async function prefillForm(page, { facts, draft, pdfPath }) {
     const parts = [label, n.getAttribute('aria-label'), n.placeholder, n.name, n.id].map((x) => String(x ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean);
     const hint = [...new Set(parts.map((x) => x.toLowerCase()))].map((x) => parts.find((p) => p.toLowerCase() === x)).join(' ');
     const shown = parts.find((p) => p === label.trim() || p === n.getAttribute('aria-label') || p === n.placeholder) || parts[0] || '';
-    return { i, tag: n.tagName.toLowerCase(), type: (n.getAttribute('type') || '').toLowerCase(), hint, shown, filled: Boolean(n.value), visible, required: n.required };
+    return { i, tag: n.tagName.toLowerCase(), type: (n.getAttribute('type') || '').toLowerCase(), hint, shown, filled: Boolean(n.value), visible, required: n.required, options: n.tagName === 'SELECT' ? [...n.options].map((o) => o.textContent.trim()) : [] };
   }));
   let filled = 0;
   const unknown = [];
@@ -134,11 +166,18 @@ export async function prefillForm(page, { facts, draft, pdfPath }) {
     if (f.type === 'file') {
       const isCv = /\b(cv|resume|résumé|curriculum)\b/i.test(f.hint) || (files.length === 1 && !/photo|picture|image|avatar|id card|identit/i.test(f.hint));
       if (isCv) await target.setInputFiles(pdfPath).then(() => { filled += 1; }).catch(() => ask(f));
+      else if (letterPath && /cover|lettre|motivation/i.test(f.hint)) await target.setInputFiles(letterPath).then(() => { filled += 1; }).catch(() => ask(f));
       else ask(f);
       continue;
     }
-    // Choices and consent boxes are yours to make.
-    if (['checkbox', 'radio'].includes(f.type) || f.tag === 'select') { ask(f); continue; }
+    // Consent boxes and radio buttons are yours to make; a drop-down is filled only when your facts answer it exactly.
+    if (f.tag === 'select') {
+      const choice = chooseOption(f, facts);
+      if (choice) await target.selectOption({ label: choice }).then(() => { filled += 1; }).catch(() => ask(f));
+      else ask(f);
+      continue;
+    }
+    if (['checkbox', 'radio'].includes(f.type)) { ask(f); continue; }
     if (f.filled) continue;
     if (f.tag === 'textarea' && /cover|letter|lettre|motivation|message/i.test(f.hint)) {
       await target.fill(draft.letter.body).then(() => { filled += 1; }).catch(() => ask(f));

@@ -36,6 +36,10 @@ export function createInbox(db, { notify = notifyDesktop, msg = createMessages(d
     closeTakeover(takeoverId, answer) {
       db.prepare('UPDATE inbox SET answer = ?, answered_at = ? WHERE takeover_id = ? AND answered_at IS NULL').run(String(answer), now(), takeoverId);
     },
+    // Close the open notes about one application (ready / review failed / limit / failed) when it moves on.
+    closeForApplication(applicationId) {
+      db.prepare("UPDATE inbox SET answer = 'settled', answered_at = ? WHERE application_id = ? AND answered_at IS NULL AND kind IN ('ready', 'review_failed', 'limit', 'failed')").run(now(), applicationId);
+    },
     count: () => Number(db.prepare('SELECT COUNT(*) AS n FROM inbox WHERE answered_at IS NULL').get().n),
   };
 }

@@ -1,6 +1,6 @@
-# jobPilot rebuild: spec v2 (draft, waiting for approval)
+# jobPilot rebuild: spec v2 (implemented; see README for what runs today)
 
-Status: draft. No code is written until you approve this file.
+Status: implemented. Known gaps vs this spec: ATS-specific form adapters (Lever, Workday, Ashby, LinkedIn Easy Apply), next-page selectors, per-site templates, LaTeX zip upload.
 v2 adds the AI agent pipeline, phone install (PWA), custom sites, AI resume
 reading, LaTeX templates, email sending and spend limits.
 

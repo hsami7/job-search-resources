@@ -106,7 +106,7 @@ test('facts must be reviewed before the agents may use them', async () => {
 });
 
 test('auto-start: only good matches without an application go to the writer', async () => {
-  const ctx = setup({ vendor: fakeVendor({ writer: [GOOD_DRAFT], reviewer: [passVerdict] }) });
+  const ctx = setup({ vendor: fakeVendor({ writer: [GOOD_DRAFT], reviewer: [passVerdict] }), limits: { dailySpend: 5 } });
   addJob(ctx);
   upsertPosting(ctx.db, 'remotive', { title: 'Accountant', company: 'B', location: 'Paris', url: 'https://jobs.example/9', description: 'Excel' }, { facts: getFacts(ctx.db).facts, weights: {} });
   assert.equal(ctx.pipeline.autoStart(), 1);

@@ -9,8 +9,8 @@ import path from 'node:path';
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const COOKIE = 'jp_sid';
 // Long sessions that renew while you use the app, so a device you use stays signed in.
-const SESSION_DAYS = 180;
-const RENEW_BELOW_DAYS = 150;
+const SESSION_DAYS = 30;
+const RENEW_BELOW_DAYS = 20;
 
 export const hostOf = (raw) => {
   const h = String(raw ?? '').toLowerCase();

@@ -4,7 +4,7 @@ import { transaction, now, parseJson } from './db.js';
 import { logEvent } from './events.js';
 import { scoreJob } from './scoring.js';
 
-export const JOB_STATES = Object.freeze(['new', 'saved', 'applied', 'replied', 'interview', 'offer', 'rejected']);
+export const JOB_STATES = Object.freeze(['new', 'saved', 'applied', 'replied', 'interview', 'offer', 'rejected', 'ghosted']);
 const FOLLOW_UP_DAYS = 7;
 const SAFE_URL = /^https?:\/\//i;
 

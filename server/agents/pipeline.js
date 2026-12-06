@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { now, parseJson, transaction } from '../db.js';
 import { logEvent } from '../events.js';
-import { AiNotConfigured, LimitReached, logAiError } from '../ai.js';
+import { AiNotConfigured, AiUnavailable, LimitReached, logAiError } from '../ai.js';
 import { getFacts } from '../facts.js';
 import { getJob, updateJob } from '../jobs.js';
 import { getSetting } from '../settings.js';
@@ -26,11 +26,16 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
   let running = false;
   let idle = Promise.resolve();
 
+  // Old "ready", "review failed" and "limit" notes stop being true the moment the application moves on.
+  const settle = (id, status) => {
+    if (['writing', 'sending', 'sent', 'rejected'].includes(status)) inbox.closeForApplication?.(id);
+  };
+
   const setApp = (id, fields) => {
     const cols = Object.keys(fields);
     db.prepare(`UPDATE applications SET ${cols.map((c) => `${c} = ?`).join(', ')}, updated_at = ? WHERE id = ?`)
       .run(...cols.map((c) => (typeof fields[c] === 'object' && fields[c] !== null ? JSON.stringify(fields[c]) : fields[c])), now(), id);
-    if (fields.status) logEvent(db, 'application.status', id, { status: fields.status });
+    if (fields.status) { logEvent(db, 'application.status', id, { status: fields.status }); settle(id, fields.status); }
   };
 
   // Move an application only if it is still in the expected status, so a
@@ -39,7 +44,7 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
     const cols = Object.keys(fields);
     const info = db.prepare(`UPDATE applications SET ${cols.map((c) => `${c} = ?`).join(', ')}, updated_at = ? WHERE id = ? AND status = ?`)
       .run(...cols.map((c) => (typeof fields[c] === 'object' && fields[c] !== null ? JSON.stringify(fields[c]) : fields[c])), now(), id, expected);
-    if (info.changes && fields.status) logEvent(db, 'application.status', id, { status: fields.status });
+    if (info.changes && fields.status) { logEvent(db, 'application.status', id, { status: fields.status }); settle(id, fields.status); }
     return info.changes > 0;
   };
   const stillWriting = (id) => db.prepare('SELECT status FROM applications WHERE id = ?').get(id)?.status === 'writing';
@@ -128,7 +133,7 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
         inbox.add({ kind: 'review_failed', applicationId: id, code: 'review_failed', params: { title: job.title, rounds: maxRounds } });
       }
     } catch (error) {
-      if (error instanceof LimitReached || error instanceof AiNotConfigured) {
+      if (error instanceof LimitReached || error instanceof AiNotConfigured || error instanceof AiUnavailable) {
         if (!setAppIf(id, 'writing', { status: 'paused', error: error.message })) return;
         inbox.add({ kind: 'limit', applicationId: id, code: 'paused', params: { error: error.message } });
         // Everything else in the queue would hit the same wall.
@@ -189,7 +194,7 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
         await assertPublicUrl(job.applyUrl);
         const page = await browser.newPage();
         await page.goto(job.applyUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => {});
-        const result = await prefillForm(page, { facts, draft: app.draft, pdfPath: app.pdfPath }).catch(() => ({ filled: 0, unknown: [] }));
+        const result = await prefillForm(page, { facts, draft: app.draft, pdfPath: app.pdfPath, letterPath }).catch(() => ({ filled: 0, unknown: [] }));
         setAppIf(id, 'sending', { status: 'form_open', error: '' });
         const session = takeover.open({
           page, kind: 'form', title: job.title, applicationId: id, actions: ['submitted', 'cancel'],
@@ -247,13 +252,14 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
   // After a search: start the loop for good matches that have no application yet.
   function autoStart() {
     const limits = getSetting(db, 'limits');
-    if (limits.autoWrite === false || !ai.configured('writer') || !ai.configured('reviewer')) return 0;
+    // Unattended writing needs a spend cap; without one nothing starts by itself.
+    if (limits.autoWrite === false || limits.dailySpend == null || !ai.configured('writer') || !ai.configured('reviewer')) return 0;
     const { facts } = getFacts(db);
     if (!facts.reviewed) return 0;
     const kinds = facts.kinds.length ? facts.kinds : ['job', 'internship'];
     const rows = db.prepare(`SELECT j.id FROM jobs j LEFT JOIN applications a ON a.job_id = j.id
       WHERE a.id IS NULL AND j.state IN ('new', 'saved') AND j.score >= ? AND j.kind IN (${kinds.map(() => '?').join(',')})
-      ORDER BY j.score DESC LIMIT 100`).all(Number(limits.minScore) || 0, ...kinds);
+      ORDER BY j.score DESC LIMIT ?`).all(Number(limits.minScore) || 0, ...kinds, Math.min(Math.max(Number(limits.maxAutoStart) || 10, 1), 100));
     for (const r of rows) start(r.id);
     return rows.length;
   }

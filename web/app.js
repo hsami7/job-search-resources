@@ -202,7 +202,7 @@ async function search() {
 }
 
 // --- jobs ---------------------------------------------------------------------
-const JOB_STATES = ['new', 'saved', 'applied', 'replied', 'interview', 'offer', 'rejected'];
+const JOB_STATES = ['new', 'saved', 'applied', 'replied', 'interview', 'offer', 'rejected', 'ghosted'];
 const jobFilters = { state: '', kind: '', minScore: '', q: '', sort: 'score' };
 let jobsShown = 100;
 
@@ -236,7 +236,14 @@ function jobCard(job) {
 function addJobForm() {
   const holder = $('add-job');
   const f = { title: textInput(''), company: textInput(''), location: textInput(''), url: textInput('', { type: 'url' }), applyEmail: textInput('', { type: 'email' }), description: h('textarea', {}) };
-  holder.replaceChildren(h('form', { class: 'panel', onsubmit: async (event) => {
+  const link = textInput('', { type: 'url', placeholder: 'https://…', 'aria-label': t('importLink') });
+  const importForm = h('form', { class: 'panel row', onsubmit: async (event) => {
+    event.preventDefault();
+    if (!link.value.trim()) return;
+    const res = await api('/api/jobs/import', { method: 'POST', body: { url: link.value.trim() } });
+    if (res.ok) location.hash = `#/job/${res.body.job.id}`; else toast(res.body?.message || errorText(res));
+  } }, h('div', { class: 'grow' }, link), h('button', { type: 'submit' }, t('importLink')));
+  holder.replaceChildren(importForm, h('form', { class: 'panel', onsubmit: async (event) => {
     event.preventDefault();
     const job = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value]));
     const res = await api('/api/jobs', { method: 'POST', body: { job } });
