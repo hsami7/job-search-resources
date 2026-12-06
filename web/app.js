@@ -127,6 +127,8 @@ async function home() {
   const sitesRes = await api('/api/sites');
   if (sitesRes.ok && !sitesRes.body.sites.some((x) => x.enabled)) setup.push(h('li', {}, h('a', { href: '#/sites', text: t('setupSites') })));
   const inboxRes = await api('/api/inbox');
+  const mailRes = await api(`/api/applications/${encodeURIComponent(id)}/mail`);
+  const mails = mailRes.ok ? mailRes.body.messages : [];
   const controlRes = await api('/api/takeovers');
   const controls = controlRes.ok ? controlRes.body.sessions : [];
   const followRes = s.followUpsDue ? await api('/api/followups') : null;
@@ -360,6 +362,8 @@ async function applicationDetail(id) {
         app.pdfPath ? h('a', { href: `/api/applications/${id}/letter.pdf`, target: '_blank', rel: 'noopener' }, t('letterPdf')) : null,
         h('a', { href: `#/job/${job.id}`, text: t('jobs') }),
         h('span', { class: 'muted', text: `${t('round')} ${app.round} · ${t('cost')} $${cost.toFixed(4)}` }))),
+    mails.length ? h('div', { class: 'panel' }, h('h2', { text: t('mailMessages') }),
+      mails.map((m) => h('div', { class: 'small' }, h('span', { class: `pill ${m.class === 'rejected' ? 'bad' : m.class === 'interview' || m.class === 'offer' ? 'good' : ''}`, text: m.class }), ` ${m.receivedAt.slice(0, 10)} · ${m.sender} · `, h('b', { text: m.subject }), h('div', { class: 'muted', text: m.snippet })))) : null,
     (app.review?.editWarnings ?? []).length ? h('div', { class: 'panel notice' }, h('h2', { text: t('editWarnings') }),
       h('ul', {}, app.review.editWarnings.map((p) => h('li', { class: 'small', text: `${p.issue} → ${p.fix}` })))) : null,
     last ? h('div', { class: 'panel' }, h('h2', { text: `${t('review')}: ${last.pass ? '✓' : '✗'}` }),
@@ -741,6 +745,11 @@ async function settings() {
   // weights
   const wf = Object.fromEntries(Object.entries(s.weights).map(([k, v]) => [k, textInput(v, { type: 'number', min: 0, max: 100 })]));
 
+  // mail tracking
+  const mailMode = select(s.mail?.provider ?? 'smtp', [['smtp', t('mailSmtp')], ['composio', t('mailComposio')]]);
+  const mailEvery = textInput(s.mail?.syncMinutes ?? 15, { type: 'number', min: 5, max: 1440 });
+  const mailNote = h('div', { class: 'small muted', text: s.mail?.lastSync ? `${t('mailLast')}: ${s.mail.lastSync.slice(0, 16).replace('T', ' ')}` : '' });
+
   // smtp
   const sm = s.smtp;
   const sf = { host: textInput(sm.host, { placeholder: 'smtp.gmail.com' }), port: textInput(sm.port, { type: 'number' }), secure: h('input', { type: 'checkbox', checked: sm.secure }),
@@ -774,6 +783,13 @@ async function settings() {
       } }, t('add'))),
     h('div', { class: 'panel' }, h('h2', { text: t('weights') }), h('div', { class: 'fields' }, Object.entries(wf).map(([k, el]) => h('label', {}, k, el))),
       h('button', { onclick: () => save({ weights: Object.fromEntries(Object.entries(wf).map(([k, el]) => [k, Number(el.value)])) }) }, t('save'))),
+    h('div', { class: 'panel' }, h('h2', { text: t('mailTitle') }), h('div', { class: 'fields' }, field('mailProvider', mailMode), field('mailSyncMinutes', mailEvery)), mailNote,
+      h('div', { class: 'row' },
+        h('button', { onclick: () => save({ mail: { provider: mailMode.value, syncMinutes: mailEvery.value } }) }, t('save')),
+        h('button', { class: 'ghost', onclick: async () => {
+          const r = await api('/api/mail/sync', { method: 'POST' });
+          mailNote.textContent = r.ok ? (r.body.skipped ? t('mailSmtp') : `${t('mailSynced')}: ${r.body.fetched} / ${r.body.stored} / ${r.body.moved}`) : (r.body?.detail || errorText(r));
+        } }, t('mailSyncNow')))),
     h('div', { class: 'panel' }, h('h2', { text: t('smtp') }), h('div', { class: 'fields' }, field('host', sf.host), field('port', sf.port), field('user', sf.user), field('password', sf.password), field('from', sf.from)),
       h('label', { class: 'check' }, sf.secure, t('secure')),
       h('button', { onclick: () => save({ smtp: { host: sf.host.value, port: sf.port.value, secure: sf.secure.checked, user: sf.user.value, password: sf.password.value, from: sf.from.value } }) }, t('save'))),
