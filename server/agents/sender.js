@@ -19,21 +19,35 @@ export function registrableDomain(host) {
   return parts.slice(-take).join('.');
 }
 
-// Auto-send only to an address that clearly belongs to the employer: same
-// domain as the posting link, or the company's name in the email domain.
-// Anything else (free mail, a different domain) waits for your approval.
+// Hosts of job boards and ATS vendors. An address on one of these belongs to the
+// listing site, not to the employer, so it never counts as "the employer's domain".
+const BOARD_DOMAINS = new Set(['remotive.com', 'arbeitnow.com', 'remoteok.com', 'greenhouse.io', 'lever.co', 'ashbyhq.com', 'workable.com',
+  'myworkdayjobs.com', 'workday.com', 'smartrecruiters.com', 'recruitee.com', 'teamtailor.com', 'bamboohr.com', 'icims.com', 'jobvite.com',
+  'linkedin.com', 'indeed.com', 'glassdoor.com', 'welcometothejungle.com', 'wellfound.com', 'angel.co', 'weworkremotely.com', 'internshala.com',
+  'rekrute.com', 'emploi.ma', 'bayt.com', 'dreamjob.ma', 'optioncarriere.ma', 'marocannonces.com', 'alwadifa-maroc.com', 'anapec.org',
+  'monster.com', 'ziprecruiter.com', 'jooble.org', 'adzuna.com', 'talent.com', 'jobrapido.com', 'careerjet.com', 'google.com', 'facebook.com']);
+const NAME_NOISE = new Set(['group', 'groupe', 'corp', 'inc', 'llc', 'ltd', 'sa', 'sarl', 'sas', 'plc', 'gmbh', 'co', 'company']);
+const squash = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]/gu, '');
+
+// Auto-send only to an address that clearly belongs to the employer: the same
+// registrable domain as the employer's own apply link (never a job board's), or
+// a domain whose name IS the company name (a decorated lookalike like
+// "acme-recruitment-ma.com" does not count). Anything else waits for approval.
 export function recipientCheck(job) {
-  const email = String(job.applyEmail ?? '').toLowerCase();
+  const email = String(job.applyEmail ?? '').trim().toLowerCase();
   const domain = email.split('@')[1] ?? '';
-  if (!domain) return { trusted: false, code: 'rc_no_email', reason: 'no email address' };
+  if (!domain || email.split('@').length !== 2) return { trusted: false, code: 'rc_no_email', reason: 'no email address' };
   if (FREE_MAIL.has(domain)) return { trusted: false, code: 'rc_personal', params: { email }, reason: `${email} is a personal mailbox, not the company's domain` };
   const reg = registrableDomain(domain);
-  const linkDomains = [job.applyUrl, ...(job.sources ?? []).map((s) => s.url)]
-    .map((u) => { try { return registrableDomain(new URL(u).hostname); } catch { return ''; } }).filter(Boolean);
-  if (linkDomains.includes(reg)) return { trusted: true, code: 'rc_same_domain', reason: 'same domain as the posting' };
-  const company = String(job.company ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
-  const label = reg.split('.')[0].replace(/[^a-z0-9]/g, '');
-  if (company.length >= 3 && label.length >= 3 && (company.includes(label) || label.includes(company))) return { trusted: true, code: 'rc_company', reason: 'the email domain matches the company name' };
+  if (BOARD_DOMAINS.has(reg)) return { trusted: false, code: 'rc_mismatch', params: { email }, reason: `${email} is on a job board's domain, not the employer's` };
+  // Only the employer's own apply link counts; the listing sites in job.sources are not the employer.
+  const own = (() => { try { return registrableDomain(new URL(job.applyUrl).hostname); } catch { return ''; } })();
+  if (own && !BOARD_DOMAINS.has(own) && own === reg) return { trusted: true, code: 'rc_same_domain', reason: 'same domain as the posting' };
+  // The domain label must equal the company name, optionally plus a legal suffix such as "group".
+  const company = squash(job.company);
+  const parts = reg.split('.')[0].split(/[-_]/).map(squash).filter(Boolean);
+  const core = parts.filter((p) => !NAME_NOISE.has(p)).join('');
+  if (company.length >= 2 && (core === company || squash(reg.split('.')[0]) === company)) return { trusted: true, code: 'rc_company', reason: 'the email domain matches the company name' };
   return { trusted: false, code: 'rc_mismatch', params: { email }, reason: `${email} does not match the company or the posting's site` };
 }
 

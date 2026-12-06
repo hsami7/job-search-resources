@@ -14,9 +14,9 @@ const clip = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, ma
 // company name that is not enough evidence, so the link is part of the key.
 export function dedupeKey({ company, title, location, url }) {
   const norm = (s) => String(s ?? '').toLowerCase()
-    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .normalize('NFD').replace(/[\u0300-\u036f\u064b-\u065f\u0670]/g, '')
     .replace(/\((h|f|m)\/(h|f|m)\)|\b(h|f|m)\/(h|f|m)\b/g, '')
-    .replace(/[^a-z0-9]+/g, ' ').trim();
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const key = `${norm(company)}|${norm(title)}|${norm(location)}`;
   return norm(company) ? key : `${key}|${String(url ?? '').trim()}`;
 }

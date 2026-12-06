@@ -27,14 +27,51 @@ export class PrivateAddress extends Error {
   constructor(message) { super(message); this.name = 'PrivateAddress'; }
 }
 
+// IPv6 forms that embed an IPv4 address (::ffff:7f00:1, ::ffff:127.0.0.1, 64:ff9b::7f00:1,
+// 2002:7f00:1::) are unwrapped to dotted IPv4 and judged as IPv4. Anything else
+// that is a transition range with no business in a job link is refused outright.
+function embeddedV4(v6) {
+  const groups = (text) => {
+    const [head, tail = null] = text.split('::');
+    const side = (t) => (t === '' ? [] : t.split(':'));
+    const h = side(head);
+    const t = tail === null ? [] : side(tail);
+    if (tail === null) return h.length === 8 ? h : null;
+    const fill = 8 - h.length - t.length;
+    return fill < 0 ? null : [...h, ...Array(fill).fill('0'), ...t];
+  };
+  let text = v6;
+  const dotted = text.match(/^(.*:)(\d+\.\d+\.\d+\.\d+)$/);
+  if (dotted) {
+    const o = dotted[2].split('.').map(Number);
+    text = `${dotted[1]}${((o[0] << 8) | o[1]).toString(16)}:${((o[2] << 8) | o[3]).toString(16)}`;
+  }
+  const g = groups(text);
+  if (!g) return null;
+  const w = g.map((x) => parseInt(x || '0', 16));
+  if (w.some((x) => Number.isNaN(x))) return null;
+  const v4 = (hi, lo) => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  const zeros = (n) => w.slice(0, n).every((x) => x === 0);
+  if (zeros(5) && (w[5] === 0xffff || w[5] === 0)) return v4(w[6], w[7]); // ::ffff:a.b.c.d and ::a.b.c.d
+  if (w[0] === 0x64 && w[1] === 0xff9b && w.slice(2, 6).every((x) => x === 0)) return v4(w[6], w[7]); // NAT64
+  if (w[0] === 0x2002) return v4(w[1], w[2]); // 6to4
+  return null;
+}
+
 export function isPrivateIp(ip) {
-  const v = String(ip).toLowerCase().replace(/^::ffff:/, '');
-  if (isIP(v) === 4) {
+  const v = String(ip).toLowerCase().replace(/^\[|\]$/g, '').replace(/%.*$/, '');
+  const kind = isIP(v);
+  if (kind === 4) {
     const [a, b] = v.split('.').map(Number);
     return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
       || (a === 100 && b >= 64 && b <= 127) || a >= 224 || (a === 198 && (b === 18 || b === 19));
   }
-  if (isIP(v) === 6) return v === '::' || v === '::1' || /^f[cd]/.test(v) || /^fe[89ab]/.test(v) || v.startsWith('ff');
+  if (kind === 6) {
+    if (v === '::' || v === '::1' || /^f[cd]/.test(v) || /^fe[89ab]/.test(v) || v.startsWith('ff')) return true;
+    const inner = embeddedV4(v);
+    if (inner) return isPrivateIp(inner);
+    return /^(64:ff9b|2002|2001:0?:|2001:db8)/.test(v); // transition/doc ranges that did not unwrap
+  }
   return false;
 }
 

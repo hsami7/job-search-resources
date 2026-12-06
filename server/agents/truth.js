@@ -5,9 +5,18 @@
 import { knownSkills } from '../facts.js';
 import { canonicalSkill } from '../scoring.js';
 
-const norm = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9+#.]+/g, ' ').trim();
+// Letters of any script survive (Arabic, Cyrillic, CJK); only Latin accents and Arabic vowel marks are folded away.
+const norm = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f\u064b-\u065f\u0670]/g, '').replace(/[^\p{L}\p{N}+#.]+/gu, ' ').trim();
 const PRESENT = new Set(['', 'present', 'current', 'now', 'today', 'ongoing', 'aujourd hui', 'actuel', 'actuellement', 'en cours', 'a ce jour', 'heute']);
 const endOf = (v) => (PRESENT.has(norm(v)) ? '' : norm(v));
+
+const escapeRe = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const DEGREE_WORDS = /\b(?:ph\.?d|doctorate|doctorat|master(?:'?s)?|m\.?sc|mba|bachelor(?:'?s)?|b\.?sc|licence|dipl[oô]me|ing[ée]nieur)\b/giu;
+// "at Google", "from MIT", "chez Capgemini": a capitalised name right after a linking word.
+const ENTITY_AFTER = /\b(?:[Aa]t|[Ff]rom|[Cc]hez|[Dd]e|[Dd]u|[Ww]ith|[Aa]vec|[Ff]or|[Pp]our)\s+((?:[A-Z][\w&.'-]*)(?:\s+[A-Z][\w&.'-]*){0,3})/gu;
+const ENTITY_STOP = new Set(['the', 'your', 'my', 'our', 'this', 'that', 'these', 'those', 'a', 'an', 'all', 'every', 'each', 'both', 'me', 'you', 'we', 'us',
+  'it', 'his', 'her', 'their', 'i', 'la', 'le', 'les', 'un', 'une', 'votre', 'notre', 'mon', 'ma', 'mes', 'vos', 'nos', 'ce', 'cette', 'ces', 'vous', 'nous',
+  'je', 'moi', 'team', 'équipe', 'equipe', 'company', 'entreprise', 'dear', 'best', 'kind', 'regards', 'sincerely', 'cordialement', 'monsieur', 'madame']);
 
 export function truthProblems(facts, draft, job = null) {
   const problems = [];
@@ -62,6 +71,19 @@ export function truthProblems(facts, draft, job = null) {
   }
   for (const email of new Set(claimText.match(/[^\s@<>()"']+@[^\s@<>()"']+\.[a-z]{2,}/gi) ?? [])) {
     if (!factText.includes(email.toLowerCase())) add(`The address "${email}" is not in your facts.`, 'Remove it.');
+  }
+
+  // Free text: degrees and named employers/schools/places in prose must trace to your facts or the posting.
+  const allowed = norm(`${JSON.stringify({ ...facts, skills: facts.skills.map((s) => s.name) })} ${job?.company ?? ''} ${job?.title ?? ''} ${job?.location ?? ''} ${job?.description ?? ''}`);
+  const known = (token) => new RegExp(`(^| )${escapeRe(norm(token))}( |$)`, 'u').test(allowed);
+  const degreeFacts = norm(facts.education.map((e) => `${e.degree} ${e.field ?? ''}`).join(' ')).replace(/[^\p{L}\p{N}]/gu, '');
+  for (const m of new Set(claimText.match(DEGREE_WORDS) ?? [])) {
+    const key = norm(m).replace(/[^\p{L}\p{N}]/gu, '').replace(/s$/, '');
+    if (!degreeFacts.includes(key)) add(`The text claims "${m}", which is not among your education facts.`, 'Remove the degree claim or use only degrees from the facts.');
+  }
+  for (const phrase of new Set([...claimText.matchAll(ENTITY_AFTER)].map((x) => x[1].trim()))) {
+    const tokens = phrase.split(/\s+/).filter((t) => !ENTITY_STOP.has(t.toLowerCase()));
+    if (tokens.length && !tokens.some(known)) add(`"${phrase}" is named in the text but is not in your facts or the posting.`, 'Remove it or use only employers, schools and places from the facts.');
   }
 
   // Numbers must come from your facts (not skill levels), the posting, or be a

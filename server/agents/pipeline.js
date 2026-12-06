@@ -55,6 +55,8 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
     const existing = db.prepare('SELECT * FROM applications WHERE job_id = ?').get(jobId);
     if (existing && ACTIVE.has(existing.status) && !force) return { application: rowToApp(existing), already: true };
     if (existing?.status === 'sent') return { error: 'already_sent' };
+    // An email may be leaving right now: a retry would send it twice and lose the "sent" record.
+    if (existing?.status === 'sending') return { error: 'busy' };
     const id = existing?.id ?? randomUUID();
     transaction(db, () => {
       if (existing) {
@@ -218,7 +220,8 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
     const app = getApplication(id);
     if (!app) return { error: 'not_found' };
     if (app.status === 'sent') return { error: 'already_sent' };
-    setApp(id, { status: 'rejected' });
+    if (app.status === 'sending') return { error: 'busy' };
+    if (!setAppIf(id, app.status, { status: 'rejected' })) return { error: 'busy' };
     return { application: getApplication(id) };
   }
 

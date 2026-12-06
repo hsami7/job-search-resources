@@ -21,7 +21,7 @@ export const canonicalSkill = (s) => {
   return ALIASES[k] ?? k;
 };
 
-const words = (text) => String(text ?? '').toLowerCase().split(/[^a-z0-9àâçéèêëîïôûùüÿñæœ+#.]+/i)
+const words = (text) => String(text ?? '').toLowerCase().split(/[^\p{L}\p{N}+#.]+/iu)
   .map((w) => w.replace(/^\.+|\.+$/g, '')).filter((w) => w.length > 1 && !STOP.has(w));
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -29,7 +29,7 @@ const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function mentions(haystack, term) {
   const t = String(term).toLowerCase().trim();
   if (!t) return false;
-  return new RegExp(`(^|[^a-z0-9])${escape(t)}($|[^a-z0-9])`, 'i').test(haystack);
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escape(t)}($|[^\\p{L}\\p{N}])`, 'iu').test(haystack);
 }
 
 function contractOf(text) {

@@ -138,3 +138,34 @@ test('browser requests: private IPs, local names and hostnames that resolve to p
     assert.equal(await blockedInBrowser('data:text/html,hi'), false);
   });
 });
+
+// --- review 2026-12-06 regressions -------------------------------------------
+import { isPrivateIp as isPrivateIpV6 } from '../server/sites/web.js';
+import { truthProblems as truthCheck } from '../server/agents/truth.js';
+import { dedupeKey as dedupeKeyOf } from '../server/jobs.js';
+import { normalizeFacts as normFacts } from '../server/facts.js';
+
+test('IPv4-in-IPv6 spellings of private addresses are private', () => {
+  for (const ip of ['::ffff:7f00:1', '::ffff:127.0.0.1', '::ffff:a00:1', '0:0:0:0:0:ffff:7f00:1', '64:ff9b::7f00:1', '2002:7f00:1::', '::7f00:1']) {
+    assert.equal(isPrivateIpV6(ip), true, ip);
+  }
+  assert.equal(isPrivateIpV6('::ffff:808:808'), false);
+  assert.equal(isPrivateIpV6('2606:4700::1111'), false);
+});
+
+test('auto-send refuses lookalike and job-board recipient domains', () => {
+  assert.equal(recipientCheck({ applyEmail: 'hr@capgemini-maroc-recrutement.com', applyUrl: 'https://www.rekrute.com/x', company: 'Capgemini' }).trusted, false);
+  assert.equal(recipientCheck({ applyEmail: 'jobs@rekrute.com', applyUrl: 'https://www.rekrute.com/x', company: 'Acme' }).trusted, false);
+  assert.equal(recipientCheck({ applyEmail: 'hr@3m.com', applyUrl: 'https://x.io', company: '3M' }).trusted, true);
+});
+
+test('truth check catches invented degrees and employers in free text', () => {
+  const facts = normFacts({ experience: [{ company: 'Acme', title: 'Dev', start: '2023', end: '' }], education: [{ school: 'ENSA', degree: 'Licence', start: '2020', end: '2023' }] });
+  const draft = (t) => ({ resume: { summary: t }, letter: { subject: 's', body: 'b' } });
+  assert.ok(truthCheck(facts, draft('PhD from MIT, years at Google')).length >= 2);
+  assert.equal(truthCheck(facts, draft('Licence at ENSA, worked at Acme')).length, 0);
+});
+
+test('Arabic names are not erased when jobs are compared', () => {
+  assert.notEqual(dedupeKeyOf({ company: 'شركة أ', title: 'مهندس', location: 'الدار البيضاء' }), dedupeKeyOf({ company: 'شركة ب', title: 'مدير', location: 'الرباط' }));
+});
