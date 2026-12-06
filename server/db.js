@@ -166,6 +166,21 @@ const MIGRATIONS = [
   `,
   // 2: Inbox items can point at a "take control" browser session.
   `ALTER TABLE inbox ADD COLUMN takeover_id TEXT;`,
+  // 3: mail tracking. Sent applications remember their Gmail thread; every mail
+  // that matches an application is stored once and classified.
+  `ALTER TABLE applications ADD COLUMN thread_id TEXT;
+   ALTER TABLE applications ADD COLUMN message_id TEXT;
+   CREATE TABLE mail_messages (
+     id TEXT PRIMARY KEY,
+     thread_id TEXT NOT NULL DEFAULT '',
+     application_id TEXT REFERENCES applications(id) ON DELETE SET NULL,
+     sender TEXT NOT NULL DEFAULT '',
+     subject TEXT NOT NULL DEFAULT '',
+     snippet TEXT NOT NULL DEFAULT '',
+     received_at TEXT NOT NULL,
+     class TEXT NOT NULL DEFAULT 'other'
+   );
+   CREATE INDEX mail_messages_app ON mail_messages(application_id);`,
 ];
 
 export function openDb(file) {

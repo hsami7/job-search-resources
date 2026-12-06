@@ -21,7 +21,7 @@ import { assertPublicUrl } from '../sites/web.js';
 export const APP_STATUSES = Object.freeze(['writing', 'paused', 'needs_you', 'queued', 'sending', 'form_open', 'sent', 'failed', 'rejected']);
 const ACTIVE = new Set(['writing', 'queued', 'sending', 'form_open', 'sent']);
 
-export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outDir, render = renderPdf, mailer }) {
+export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outDir, render = renderPdf, mailer, composio }) {
   const queue = [];
   let running = false;
   let idle = Promise.resolve();
@@ -177,7 +177,9 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
     if (!setAppIf(id, app.status, { status: 'sending' })) return { error: 'not_ready' };
     try {
       if (job.applyEmail) {
-        await sendEmail({ db, secrets, transportFactory: mailer }, { job, facts, draft: app.draft, pdfPath: app.pdfPath, letterPdfPath: letterPath });
+        const sent = await sendEmail({ db, secrets, transportFactory: mailer, ...(composio ? { composio } : {}) }, { job, facts, draft: app.draft, pdfPath: app.pdfPath, letterPdfPath: letterPath });
+        // The Gmail thread lets the mailbox sync match the employer's reply to this application.
+        db.prepare('UPDATE applications SET thread_id = ?, message_id = ? WHERE id = ?').run(sent?.threadId || null, sent?.messageId || null, id);
         markSent(id, 'email');
         return { status: 'sent', via: 'email' };
       }
@@ -289,6 +291,6 @@ function rowToApp(row) {
   return {
     id: row.id, jobId: row.job_id, status: row.status, round: row.round, draft: parseJson(row.draft, {}),
     review: parseJson(row.review, {}), pdfPath: row.pdf_path, error: row.error, sentVia: row.sent_via, sentAt: row.sent_at,
-    createdAt: row.created_at, updatedAt: row.updated_at,
+    createdAt: row.created_at, updatedAt: row.updated_at, threadId: row.thread_id ?? null,
   };
 }

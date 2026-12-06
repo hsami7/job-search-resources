@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs';
 import nodemailer from 'nodemailer';
 import { getSetting } from '../settings.js';
+import { DEFAULT_RUN, gmailSend } from '../composio.js';
 
 const FREE_MAIL = new Set(['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.fr', 'hotmail.com', 'hotmail.fr', 'outlook.com', 'outlook.fr',
   'live.com', 'live.fr', 'msn.com', 'icloud.com', 'me.com', 'aol.com', 'gmx.com', 'gmx.fr', 'proton.me', 'protonmail.com', 'yandex.com',
@@ -62,7 +63,14 @@ export function canSendMore(db) {
   return cap == null || sentToday(db) < Number(cap);
 }
 
-export async function sendEmail({ db, secrets, transportFactory = nodemailer.createTransport }, { job, facts, draft, pdfPath, letterPdfPath }) {
+const mailText = (facts, draft) => `${draft.letter.body}\n\n${facts.contact.name}\n${[facts.contact.email, facts.contact.phone].filter(Boolean).join(' · ')}`;
+
+export async function sendEmail({ db, secrets, transportFactory = nodemailer.createTransport, composio = DEFAULT_RUN }, { job, facts, draft, pdfPath, letterPdfPath }) {
+  if (getSetting(db, 'mail').provider === 'composio') {
+    const subject = draft.letter.subject || `${job.title}${facts.contact.name ? ` - ${facts.contact.name}` : ''}`;
+    const sent = await gmailSend(composio, { to: job.applyEmail, subject, body: mailText(facts, draft), attachments: [pdfPath, letterPdfPath].filter(Boolean) });
+    return sent;
+  }
   const smtp = getSetting(db, 'smtp');
   if (!smtp.host || !smtp.user || !smtp.passEnc) throw new Error('email is not set up (Settings -> Email)');
   const transport = transportFactory({
@@ -78,10 +86,10 @@ export async function sendEmail({ db, secrets, transportFactory = nodemailer.cre
     to: job.applyEmail,
     replyTo: facts.contact.email || undefined,
     subject: draft.letter.subject || `${job.title}${facts.contact.name ? ` - ${facts.contact.name}` : ''}`,
-    text: `${draft.letter.body}\n\n${facts.contact.name}\n${[facts.contact.email, facts.contact.phone].filter(Boolean).join(' · ')}`,
+    text: mailText(facts, draft),
     attachments,
   });
-  return { messageId: info.messageId ?? '' };
+  return { messageId: info.messageId ?? '', threadId: '' };
 }
 
 // Field guesses from label, name, id, placeholder and aria-label.

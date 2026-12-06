@@ -17,6 +17,7 @@ import { getSetting, setSetting } from './settings.js';
 import { dueFollowUps } from './jobs.js';
 import { loadAccess } from './auth.js';
 import { createApp } from './app.js';
+import { createMailbox } from './mailbox.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT ?? 4320);
@@ -43,11 +44,12 @@ const inbox = createInbox(db, {
 db.prepare("UPDATE inbox SET answer = 'expired', answered_at = ? WHERE kind = 'take_control' AND answered_at IS NULL").run(new Date().toISOString());
 const takeover = createTakeover({ inbox, log });
 const pipeline = createPipeline({ db, ai, secrets, browser, inbox, takeover, outDir: path.join(DATA, 'out') });
+const mailbox = createMailbox({ db, inbox, log });
 const access = loadAccess({ dataDir: DATA });
 const searchQueue = createSearchQueue();
 
 const server = createServer(createApp({
-  db, ai, secrets, browser, inbox, pipeline, takeover, push, access, searchQueue, log,
+  db, ai, secrets, browser, inbox, pipeline, mailbox, takeover, push, access, searchQueue, log,
   webDir: path.join(root, 'web'), artifactsDir: path.join(DATA, 'artifacts'),
 }));
 server.on('error', (error) => { log({ level: 'error', msg: 'server failed', error: error.message }); process.exit(1); });
@@ -91,6 +93,8 @@ async function tick() {
   }
 }
 setInterval(() => { tick().catch(() => {}); }, 30_000).unref();
+// Mail sync: every few minutes when mail goes through Composio; a failure is logged, never fatal.
+setInterval(() => { if (mailbox.due()) mailbox.sync().catch((e) => log({ level: 'warn', msg: 'mail sync failed', error: e.message })); }, 60_000).unref();
 
 let closing = false;
 async function shutdown(signal) {

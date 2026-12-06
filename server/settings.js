@@ -17,6 +17,8 @@ export const DEFAULTS = Object.freeze({
   letter: { language: 'auto', tone: 'formal' },
   templates: { resume: 'default-resume-html', letter: 'default-letter-html' },
   weights: { skills: 45, title: 25, location: 15, contract: 10, salary: 5 },
+  // provider: 'smtp' (below) or 'composio' (Gmail through the composio CLI; also reads replies).
+  mail: { provider: 'smtp', syncMinutes: 15, lastSync: '' },
   smtp: { host: '', port: 587, secure: false, user: '', passEnc: '', from: '' },
   savedPasswords: { enabled: false, items: {} },
   // Optional link to a full remote desktop (e.g. noVNC), shown on the take-control screen.

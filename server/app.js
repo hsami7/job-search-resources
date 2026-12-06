@@ -17,7 +17,7 @@ import { parseResume } from './agents/parse.js';
 import { recipientCheck, sentToday } from './agents/sender.js';
 
 export function createApp(ctx) {
-  const { db, ai, secrets, browser, inbox, pipeline, takeover, push, webDir, artifactsDir, access, log = defaultLog } = ctx;
+  const { db, ai, secrets, browser, inbox, pipeline, mailbox, takeover, push, webDir, artifactsDir, access, log = defaultLog } = ctx;
   const searchQueue = ctx.searchQueue ?? createSearchQueue();
   const searches = new Map(); // live progress of running searches
 
@@ -157,6 +157,15 @@ export function createApp(ctx) {
     if (!app) return [404, { error: 'not_found' }];
     return wrap(pipeline.start(app.jobId, { force: true }));
   });
+  // Mail tracking (Composio Gmail): status, manual sync, mail of one application.
+  route('GET', /^\/api\/mail\/status$/, () => {
+    const mail = getSetting(db, 'mail');
+    return [200, { provider: mail.provider, syncMinutes: mail.syncMinutes, lastSync: mail.lastSync }];
+  });
+  route('POST', /^\/api\/mail\/sync$/, async () => {
+    try { return [200, await mailbox.sync()]; } catch (error) { return [502, { error: 'mail_sync_failed', detail: String(error.message).slice(0, 300) }]; }
+  });
+  route('GET', /^\/api\/applications\/([\w-]+)\/mail$/, (req, res, url, [id]) => [200, { messages: mailbox.list(id) }]);
   route('PUT', /^\/api\/applications\/([\w-]+)\/draft$/, async (req, res, url, [id]) => wrap(await pipeline.editDraft(id, (await readJson(req)).draft ?? {})));
   route('GET', /^\/api\/applications\/([\w-]+)\/(resume|letter)\.pdf$/, (req, res, url, [id, which]) => {
     const app = pipeline.getApplication(id);
@@ -364,6 +373,11 @@ export function createApp(ctx) {
       const w = Object.fromEntries(['skills', 'title', 'location', 'contract', 'salary'].map((k) => [k, Math.min(Math.max(Number(input.weights[k]) || 0, 0), 100)]));
       setSetting(db, 'weights', w);
       rescoreAll(db, { facts: getFacts(db).facts, weights: w });
+    }
+    if (input.mail) {
+      const current = getSetting(db, 'mail');
+      if (input.mail.provider !== undefined && !['smtp', 'composio'].includes(input.mail.provider)) return { error: 'invalid_mail' };
+      setSetting(db, 'mail', { ...current, provider: input.mail.provider ?? current.provider, syncMinutes: Math.round(num(input.mail.syncMinutes, 5, 1440) ?? current.syncMinutes) });
     }
     if (input.smtp) {
       const current = getSetting(db, 'smtp');
