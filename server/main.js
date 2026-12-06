@@ -13,6 +13,7 @@ import { createApp } from './app.js';
 import { buildDigest, digestLine } from './digest.js';
 import { listJobs } from './jobs.js';
 import { listSubmissions } from './submissions.js';
+import { loadRemoteConfig } from './remote.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -36,8 +37,12 @@ if (projected === 0 && logged > 0) {
   log({ level: 'info', msg: 'profile projection rebuilt from event log', events: logged, version: rebuilt.version });
 }
 
+// Tailnet access (Tailscale Serve proxies to loopback). Off unless
+// JOBPILOT_ALLOWED_HOSTS is set; the token lives in data/access-token.
+const remote = loadRemoteConfig({ dataDir: DATA_DIR });
+
 const server = createServer(
-  createApp({ db, artifactsDir: ARTIFACTS_DIR, webDir: WEB_DIR, hostName: os.hostname() }),
+  createApp({ db, artifactsDir: ARTIFACTS_DIR, webDir: WEB_DIR, hostName: os.hostname(), remote }),
 );
 
 server.on('error', (error) => {

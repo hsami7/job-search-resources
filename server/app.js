@@ -20,11 +20,12 @@ import { buildDigest } from './digest.js';
 import { startLogin, loginStatus, cancelLogin } from './login.js';
 import { MAX_RESUME_BYTES, resumeFile, storeResume } from './resume.js';
 import { httpError, readBody, sendFile, sendJson, serveStatic } from './http.js';
+import { checkRemote, isLoopbackHost } from './remote.js';
 
 const JSON_LIMIT = 256 * 1024;
 const RESUME_LIMIT = MAX_RESUME_BYTES + 1024;
 
-export function createApp({ db, artifactsDir, webDir = 'web', hostName = os.hostname(), log = defaultLog } = {}) {
+export function createApp({ db, artifactsDir, webDir = 'web', hostName = os.hostname(), log = defaultLog, remote = null } = {}) {
   return async function handler(req, res) {
     const started = Date.now();
     let url;
@@ -39,8 +40,18 @@ export function createApp({ db, artifactsDir, webDir = 'web', hostName = os.host
     });
 
     try {
+      // Every request, static files included, must come in on a loopback
+      // Host or on an explicitly allowed tailnet Host carrying the token.
+      if (!isLoopbackHost(req.headers.host)) {
+        if (!remote) throw httpError(403, 'bad_host');
+        const verdict = checkRemote(req, url, remote);
+        if (!verdict.ok) throw httpError(verdict.status, verdict.error);
+        if (verdict.redirect) {
+          res.writeHead(302, { location: verdict.redirect, 'set-cookie': verdict.setCookie, 'cache-control': 'no-store' });
+          return res.end();
+        }
+      }
       if (url.pathname.startsWith('/api/')) {
-        requireLoopbackHost(req);
         return await api(req, res, url);
       }
       return serveStatic(res, webDir, url.pathname);
@@ -448,21 +459,6 @@ function requireSameOrigin(req) {
     throw httpError(403, 'bad_origin');
   }
   if (originHost !== req.headers.host) throw httpError(403, 'cross_origin');
-}
-
-// DNS rebinding makes Origin == Host meaningless (evil.com resolves to
-// 127.0.0.1, so the browser sends Origin: evil.com and Host: evil.com). The
-// only hosts this app is ever legitimately served from are loopback names.
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
-
-function requireLoopbackHost(req) {
-  const raw = String(req.headers.host ?? '');
-  if (!raw) throw httpError(403, 'missing_host');
-  // Strip the port; keep IPv6 brackets intact.
-  const host = raw.startsWith('[')
-    ? raw.slice(0, raw.indexOf(']') + 1)
-    : raw.split(':')[0];
-  if (!LOOPBACK_HOSTS.has(host.toLowerCase())) throw httpError(403, 'bad_host');
 }
 
 function requireHttpUrl(value, field) {
