@@ -5,6 +5,12 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { inflateRawSync } from 'node:zlib';
+import { execFile } from 'node:child_process';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
 import { now } from './db.js';
 import { logEvent } from './events.js';
 
@@ -40,6 +46,11 @@ export async function storeResume(db, { buffer, filename, artifactsDir }) {
   let text = '';
   try {
     text = checked.ext === '.pdf' ? await pdfText(buffer) : docxText(buffer);
+    // A scanned PDF has no text layer: read it with OCR when the machine has it.
+    if (checked.ext === '.pdf' && text.replace(/\s/g, '').length < 20) {
+      const scanned = await ocrText(file).catch((error) => { logEvent(db, 'resume.ocr_failed', sha256, { error: String(error?.message ?? error).slice(0, 200) }); return ''; });
+      if (scanned) { text = scanned; logEvent(db, 'resume.ocr', sha256, { chars: scanned.length }); }
+    }
   } catch (error) {
     text = '';
     logEvent(db, 'resume.text_failed', sha256, { error: String(error?.message ?? error).slice(0, 200) });
@@ -55,6 +66,50 @@ export function latestResume(db) {
   return db.prepare('SELECT sha256, filename, bytes, content_type, path, text, stored_at FROM resumes ORDER BY stored_at DESC LIMIT 1').get() ?? null;
 }
 
+// pdfjs lists right-to-left glyph runs in visual order, each glyph as an Arabic
+// presentation form. Reverse each run, fold the forms back to ordinary letters
+// and use the gaps between glyphs to find the word breaks.
+export function lineText(raw) {
+  // A blank item between two right-to-left items belongs to the same run (it is the space between two words).
+  const items = raw.map((it, k) => (!it.str.trim() && raw[k - 1]?.dir === 'rtl' && raw.slice(k + 1).find((n) => n.str.trim())?.dir === 'rtl' ? { ...it, dir: 'rtl' } : it));
+  let out = '';
+  for (let i = 0; i < items.length;) {
+    if (items[i].dir !== 'rtl') { out += `${items[i].str} `; i += 1; continue; }
+    let j = i;
+    while (j < items.length && items[j].dir === 'rtl') j += 1;
+    const run = items.slice(i, j).reverse();
+    let word = '';
+    run.forEach((item, k) => {
+      const next = run[k + 1];
+      word += item.str.normalize('NFKC');
+      // reversed order: the next item lies to the left of this one
+      if (next && item.transform[4] - (next.transform[4] + next.width) > Math.max(1.2, (item.height || 10) * 0.12)) word += ' ';
+    });
+    out += `${word} `;
+    i = j;
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+// OCR is optional. JOBPILOT_OCR names a program that takes the PDF path and prints its text;
+// otherwise `pdftoppm` + `tesseract` are used when both are installed (languages: JOBPILOT_OCR_LANG, default fra+eng).
+export async function ocrText(file, env = process.env) {
+  const opts = { timeout: 180_000, maxBuffer: 20 * 1024 * 1024 };
+  if (env.JOBPILOT_OCR) return (await run(env.JOBPILOT_OCR, [file], opts)).stdout.trim();
+  const have = async (cmd) => run(cmd, ['--version'], { timeout: 10_000 }).then(() => true, (e) => e.code !== 'ENOENT');
+  if (!(await have('tesseract')) || !(await have('pdftoppm'))) return '';
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'jobpilot-ocr-'));
+  try {
+    await run('pdftoppm', ['-r', '200', '-png', '-l', '4', file, path.join(dir, 'p')], opts);
+    const parts = [];
+    for (const png of readdirSync(dir).filter((f) => f.endsWith('.png')).sort()) {
+      parts.push((await run('tesseract', [path.join(dir, png), 'stdout', '-l', env.JOBPILOT_OCR_LANG || 'fra+eng'], opts)
+        .catch(() => run('tesseract', [path.join(dir, png), 'stdout'], opts))).stdout.trim());
+    }
+    return parts.join('\n\n').trim();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
 export async function pdfText(buffer) {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const task = pdfjs.getDocument({ data: new Uint8Array(buffer), useSystemFonts: true, isEvalSupported: false });
@@ -62,13 +117,14 @@ export async function pdfText(buffer) {
   const pages = [];
   for (let i = 1; i <= doc.numPages; i += 1) {
     const content = await (await doc.getPage(i)).getTextContent();
-    let line = '';
     const lines = [];
+    let row = [];
+    const flush = () => { if (row.length) lines.push(lineText(row)); row = []; };
     for (const item of content.items) {
-      line += item.str;
-      if (item.hasEOL) { lines.push(line); line = ''; } else line += ' ';
+      if (item.str !== undefined && (item.str || row.length)) row.push(item);
+      if (item.hasEOL) flush();
     }
-    if (line.trim()) lines.push(line);
+    flush();
     pages.push(lines.map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n'));
   }
   await task.destroy();
