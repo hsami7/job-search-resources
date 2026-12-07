@@ -473,6 +473,13 @@ async function profile() {
       h('div', { class: 'panel' }, h('h2', { text: t('answers') }), h('div', { class: 'fields' },
         ['workPermit', 'noticePeriod', 'availability'].map((k) => field(k, textInput('', bind(facts.answers, k))))),
       field('other', h('textarea', bind(facts.answers, 'other')))),
+      h('div', { class: 'panel' }, h('div', { class: 'row between' }, h('h2', { text: t('savedAnswers') }),
+        h('button', { class: 'ghost small', onclick: () => { facts.answers.bank.push({ question: '', answer: '' }); draw(); } }, t('add'))),
+      h('p', { class: 'small muted', text: t('savedAnswersHelp') }),
+      facts.answers.bank.map((item, index) => h('div', { class: 'sub' }, h('div', { class: 'fields' },
+        field('question', textInput(item.question, { oninput: (e) => { item.question = e.target.value; } })),
+        field('answer', textInput(item.answer, { oninput: (e) => { item.answer = e.target.value; } }))),
+      h('button', { class: 'danger small', onclick: () => { facts.answers.bank.splice(index, 1); draw(); } }, t('remove'))))),
       h('div', { class: 'panel row between' }, check('reviewed', facts.reviewed, (e) => { facts.reviewed = e.target.checked; }),
         h('button', { onclick: async () => {
           let r = await api('/api/facts', { method: 'PUT', body: { facts, version } });

@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import nodemailer from 'nodemailer';
 import { getSetting } from '../settings.js';
 import { DEFAULT_RUN, gmailSend } from '../composio.js';
+import { bankAnswer } from '../facts.js';
 
 const FREE_MAIL = new Set(['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.fr', 'hotmail.com', 'hotmail.fr', 'outlook.com', 'outlook.fr',
   'live.com', 'live.fr', 'msn.com', 'icloud.com', 'me.com', 'aol.com', 'gmx.com', 'gmx.fr', 'proton.me', 'protonmail.com', 'yandex.com',
@@ -92,6 +93,31 @@ export async function sendEmail({ db, secrets, transportFactory = nodemailer.cre
   return { messageId: info.messageId ?? '', threadId: '' };
 }
 
+// Which application system a link belongs to. Lever and Ashby keep the form one page behind the posting;
+// Workday needs an account and LinkedIn / Indeed forbid automation, so those are opened for you to do yourself.
+export function atsOf(url) {
+  let host = '';
+  try { host = new URL(url).hostname.toLowerCase(); } catch { return ''; }
+  const is = (d) => host === d || host.endsWith(`.${d}`);
+  if (is('lever.co')) return 'lever';
+  if (is('ashbyhq.com')) return 'ashby';
+  if (is('greenhouse.io')) return 'greenhouse';
+  if (is('myworkdayjobs.com') || is('myworkdaysite.com')) return 'workday';
+  if (is('linkedin.com')) return 'linkedin';
+  if (is('indeed.com') || is('indeed.fr') || is('indeed.ma')) return 'indeed';
+  return '';
+}
+export const MANUAL_ONLY = new Set(['workday', 'linkedin', 'indeed']);
+export function applyEntryUrl(url) {
+  try {
+    const u = new URL(url);
+    const parts = u.pathname.split('/').filter(Boolean);
+    if (atsOf(url) === 'lever' && parts.length === 2) { u.pathname = `/${parts.join('/')}/apply`; return u.href; }
+    if (atsOf(url) === 'ashby' && parts.length === 2) { u.pathname = `/${parts.join('/')}/application`; return u.href; }
+  } catch { /* keep */ }
+  return url;
+}
+
 const COUNTRY_NAMES = new Set(['maroc', 'morocco', 'المغرب']);
 const AFFIRMATIVE = /citoyen|citizen|national|\boui\b|\byes\b|authori[sz]ed|aucun (permis|visa)|no (permit|visa|sponsorship)|pas besoin|not (required|needed)|sans permis/i;
 
@@ -154,15 +180,34 @@ export async function prefillForm(page, { facts, draft, pdfPath, letterPath }) {
     const parts = [label, n.getAttribute('aria-label'), n.placeholder, n.name, n.id].map((x) => String(x ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean);
     const hint = [...new Set(parts.map((x) => x.toLowerCase()))].map((x) => parts.find((p) => p.toLowerCase() === x)).join(' ');
     const shown = parts.find((p) => p === label.trim() || p === n.getAttribute('aria-label') || p === n.placeholder) || parts[0] || '';
-    return { i, tag: n.tagName.toLowerCase(), type: (n.getAttribute('type') || '').toLowerCase(), hint, shown, filled: Boolean(n.value), visible, required: n.required, options: n.tagName === 'SELECT' ? [...n.options].map((o) => o.textContent.trim()) : [] };
+    // A radio button's question is the text around its group, not its own label.
+    let question = '';
+    if (n.type === 'radio' && n.name) {
+      const group = [...document.querySelectorAll(`input[type=radio][name="${CSS.escape(n.name)}"]`)];
+      let a = n.parentElement;
+      while (a && !group.every((r) => a.contains(r))) a = a.parentElement;
+      question = n.closest('fieldset')?.querySelector('legend')?.textContent ?? '';
+      if (!question && a) {
+        const clone = a.cloneNode(true);
+        clone.querySelectorAll('label').forEach((l) => { if (l.querySelector('input[type=radio]') || group.some((r) => r.id && l.getAttribute('for') === r.id)) l.remove(); });
+        clone.querySelectorAll('input, select, textarea, button').forEach((x) => x.remove());
+        const own = [...clone.querySelectorAll('label')];
+        question = (own[0]?.textContent || clone.textContent || '').replace(/\s+/g, ' ').trim();
+      }
+    }
+    return { i, tag: n.tagName.toLowerCase(), type: (n.getAttribute('type') || '').toLowerCase(), name: n.name || '', hint, shown, question: question.replace(/\s+/g, ' ').trim(), optionLabel: label.replace(/\s+/g, ' ').trim() || n.value,
+      filled: Boolean(n.value), visible, required: n.required, options: n.tagName === 'SELECT' ? [...n.options].map((o) => o.textContent.trim()) : [] };
   }));
   let filled = 0;
   const unknown = [];
-  const ask = (f) => { if (f.shown) unknown.push(`${f.shown.slice(0, 80)}${f.required ? ' (required)' : ''}`); };
+  const asked = []; // fields left to you: kept so the answers you type can be saved for next time
+  const ask = (f) => { if (f.shown || f.question) { unknown.push(`${(f.question || f.shown).slice(0, 80)}${f.required ? ' (required)' : ''}`); asked.push(f); } };
   const files = fields.filter((f) => f.type === 'file');
+  const radios = new Map();
   for (const f of fields) {
-    const target = page.locator(`[data-jobpilot="${f.i}"]`);
     if (!f.visible || ['hidden', 'submit', 'button', 'reset', 'image', 'password', 'search'].includes(f.type)) continue;
+    if (f.type === 'radio') { const g = radios.get(f.name || `r${f.i}`) ?? []; g.push(f); radios.set(f.name || `r${f.i}`, g); continue; }
+    const target = page.locator(`[data-jobpilot="${f.i}"]`);
     if (f.type === 'file') {
       const isCv = /\b(cv|resume|résumé|curriculum)\b/i.test(f.hint) || (files.length === 1 && !/photo|picture|image|avatar|id card|identit/i.test(f.hint));
       if (isCv) await target.setInputFiles(pdfPath).then(() => { filled += 1; }).catch(() => ask(f));
@@ -170,23 +215,54 @@ export async function prefillForm(page, { facts, draft, pdfPath, letterPath }) {
       else ask(f);
       continue;
     }
-    // Consent boxes and radio buttons are yours to make; a drop-down is filled only when your facts answer it exactly.
+    // Consent boxes are yours to tick. A drop-down is filled only when your facts or saved answers answer it exactly.
     if (f.tag === 'select') {
-      const choice = chooseOption(f, facts);
+      const choice = chooseOption(f, facts) || chooseSaved(f.options, bankAnswer(facts, f.shown || f.hint));
       if (choice) await target.selectOption({ label: choice }).then(() => { filled += 1; }).catch(() => ask(f));
       else ask(f);
       continue;
     }
-    if (['checkbox', 'radio'].includes(f.type)) { ask(f); continue; }
+    if (f.type === 'checkbox') { ask(f); continue; }
     if (f.filled) continue;
     if (f.tag === 'textarea' && /cover|letter|lettre|motivation|message/i.test(f.hint)) {
       await target.fill(draft.letter.body).then(() => { filled += 1; }).catch(() => ask(f));
       continue;
     }
     const rule = FIELD_RULES.find((r) => r.re.test(f.hint));
-    const value = rule?.value(facts);
+    const value = rule?.value(facts) || bankAnswer(facts, f.shown || f.hint);
     if (value) await target.fill(value).then(() => { filled += 1; }).catch(() => ask(f));
     else ask(f);
   }
-  return { filled, unknown: [...new Set(unknown)].slice(0, 20) };
+  for (const group of radios.values()) {
+    const question = group[0].question || group[0].shown;
+    const labels = group.map((r) => r.optionLabel);
+    const choice = chooseOption({ hint: question, options: labels }, facts) || chooseSaved(labels, bankAnswer(facts, question));
+    const pick = group.find((r) => r.optionLabel === choice);
+    if (pick) await page.locator(`[data-jobpilot="${pick.i}"]`).check().then(() => { filled += 1; }).catch(() => ask({ ...group[0], question }));
+    else ask({ ...group[0], question });
+  }
+  return { filled, unknown: [...new Set(unknown)].slice(0, 20), asked };
+}
+
+// An answer from the saved bank is used only when it equals one of the options.
+export function chooseSaved(options, answer) {
+  const n = squash(answer);
+  return n ? (options ?? []).find((o) => squash(o) === n) ?? '' : '';
+}
+
+// While the form is open, remember what you type into the fields we left to you,
+// so the next form asking the same question is filled. Called again on a timer; returns the latest answers.
+export async function readAnswers(page, asked) {
+  const out = [];
+  for (const f of asked) {
+    const question = (f.question || f.shown || '').replace(/\s*\*\s*$/, '').trim();
+    if (!question || f.type === 'file' || f.type === 'checkbox') continue;
+    const value = f.type === 'radio'
+      ? await page.evaluate((name) => { const r = [...document.querySelectorAll(`input[type=radio][name="${CSS.escape(name)}"]`)].find((x) => x.checked); return r ? (document.querySelector(`label[for="${CSS.escape(r.id)}"]`)?.textContent ?? r.closest('label')?.textContent ?? r.value).trim() : ''; }, f.name).catch(() => '')
+      : f.tag === 'select'
+        ? await page.locator(`[data-jobpilot="${f.i}"]`).evaluate((el) => (el.selectedIndex > 0 ? el.options[el.selectedIndex].textContent.trim() : '')).catch(() => '')
+        : await page.locator(`[data-jobpilot="${f.i}"]`).inputValue().catch(() => '');
+    if (value) out.push({ question, answer: value });
+  }
+  return out;
 }

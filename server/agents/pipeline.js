@@ -7,14 +7,14 @@ import path from 'node:path';
 import { now, parseJson, transaction } from '../db.js';
 import { logEvent } from '../events.js';
 import { AiNotConfigured, AiUnavailable, LimitReached, logAiError } from '../ai.js';
-import { getFacts } from '../facts.js';
+import { getFacts, learnAnswers } from '../facts.js';
 import { getJob, updateJob } from '../jobs.js';
 import { getSetting } from '../settings.js';
 import { documentData, getTemplate, renderPdf } from '../templates.js';
 import { enrich } from './scout.js';
 import { runReviewer } from './reviewer.js';
 import { runWriter } from './writer.js';
-import { canSendMore, prefillForm, recipientCheck, sendEmail } from './sender.js';
+import { MANUAL_ONLY, applyEntryUrl, atsOf, canSendMore, prefillForm, readAnswers, recipientCheck, sendEmail } from './sender.js';
 import { formatProblems, truthProblems } from './truth.js';
 import { assertPublicUrl } from '../sites/web.js';
 
@@ -191,20 +191,32 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
       if (job.applyUrl) {
         // Fill what the facts answer, then hand the page to you ("Take control").
         // You check it, submit it on the site yourself, and press "I submitted it".
-        await assertPublicUrl(job.applyUrl);
+        const ats = atsOf(job.applyUrl);
+        const entry = applyEntryUrl(job.applyUrl);
+        await assertPublicUrl(entry);
         const page = await browser.newPage();
-        await page.goto(job.applyUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => {});
-        const result = await prefillForm(page, { facts, draft: app.draft, pdfPath: app.pdfPath, letterPath }).catch(() => ({ filled: 0, unknown: [] }));
+        await page.goto(entry, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => {});
+        // Workday needs an account; LinkedIn and Indeed forbid automation: those pages are opened for you, not filled.
+        const result = MANUAL_ONLY.has(ats) ? { filled: 0, unknown: [], asked: [], manual: ats }
+          : await prefillForm(page, { facts, draft: app.draft, pdfPath: app.pdfPath, letterPath }).catch(() => ({ filled: 0, unknown: [], asked: [] }));
         setAppIf(id, 'sending', { status: 'form_open', error: '' });
+        // What you type into the fields we left to you is remembered for the next form that asks the same thing.
+        const typed = new Map();
+        const watcher = setInterval(async () => { for (const a of await readAnswers(page, result.asked).catch(() => [])) typed.set(a.question, a); }, 2000);
+        watcher.unref?.();
         const session = takeover.open({
           page, kind: 'form', title: job.title, applicationId: id, actions: ['submitted', 'cancel'],
-          reason: inbox.msg('tc_form', { filled: result.filled, missing: result.unknown.join('; ') }),
+          reason: result.manual ? inbox.msg('tc_manual', { site: result.manual }) : inbox.msg('tc_form', { filled: result.filled, missing: result.unknown.join('; ') }),
           onFinish: async (outcome) => {
-            if (outcome === 'submitted') markSent(id, 'form');
-            else setAppIf(id, 'form_open', { status: 'queued', error: inbox.msg(outcome === 'timeout' ? 'note_form_timeout' : 'note_form_closed') });
+            clearInterval(watcher);
+            if (outcome === 'submitted') {
+              for (const a of await readAnswers(page, result.asked).catch(() => [])) typed.set(a.question, a);
+              if (typed.size) learnAnswers(db, [...typed.values()]);
+              markSent(id, 'form');
+            } else setAppIf(id, 'form_open', { status: 'queued', error: inbox.msg(outcome === 'timeout' ? 'note_form_timeout' : 'note_form_closed') });
           },
         });
-        return { status: 'form_open', takeoverId: session.id, ...result };
+        return { status: 'form_open', takeoverId: session.id, filled: result.filled, unknown: result.unknown };
       }
       setAppIf(id, 'sending', { status: 'queued', error: inbox.msg('note_no_target') });
       return { error: 'no_apply_target' };

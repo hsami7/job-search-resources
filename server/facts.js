@@ -23,9 +23,35 @@ export const EMPTY_FACTS = Object.freeze({
   minSalary: '',
   contractTypes: [],
   kinds: ['job', 'internship'],
-  answers: { workPermit: '', noticePeriod: '', availability: '', other: '' },
+  answers: { workPermit: '', noticePeriod: '', availability: '', other: '', bank: [] },
   reviewed: false,
 });
+
+// Screening questions you have answered once: {question, answer}. Matched by question text on later forms.
+export const questionKey = (q) => String(q ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\(required\)|\*/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+export function normalizeBank(input) {
+  const seen = new Set();
+  const out = [];
+  for (const e of Array.isArray(input) ? input : []) {
+    const question = str(e?.question, 300);
+    const answer = str(e?.answer, 1000);
+    const key = questionKey(question);
+    if (!key || !answer || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ question, answer });
+  }
+  return out.slice(0, 300);
+}
+// The saved answer for a question, or '' (equal text, or one contains the other when it is long enough to be specific).
+export function bankAnswer(facts, question) {
+  const key = questionKey(question);
+  if (!key) return '';
+  for (const e of facts.answers?.bank ?? []) {
+    const k = questionKey(e.question);
+    if (k === key || (Math.min(k.length, key.length) >= 14 && (k.includes(key) || key.includes(k)))) return e.answer;
+  }
+  return '';
+}
 
 export function normalizeFacts(input = {}) {
   const f = input ?? {};
@@ -56,9 +82,21 @@ export function normalizeFacts(input = {}) {
     minSalary: str(f.minSalary, 60),
     contractTypes: strList(f.contractTypes, 40),
     kinds: strList(f.kinds, 20).filter((k) => k === 'job' || k === 'internship'),
-    answers: Object.fromEntries(Object.keys(EMPTY_FACTS.answers).map((k) => [k, str(f.answers?.[k], 1000)])),
+    answers: {
+      ...Object.fromEntries(['workPermit', 'noticePeriod', 'availability', 'other'].map((k) => [k, str(f.answers?.[k], 1000)])),
+      bank: normalizeBank(f.answers?.bank),
+    },
     reviewed: Boolean(f.reviewed),
   };
+}
+
+// Add answers you gave on a form; an answer already saved for the same question is kept.
+export function learnAnswers(db, entries) {
+  const { facts, version } = getFacts(db);
+  const bank = normalizeBank([...facts.answers.bank, ...entries]);
+  if (bank.length === facts.answers.bank.length) return 0;
+  saveFacts(db, { facts: { ...facts, answers: { ...facts.answers, bank } }, version });
+  return bank.length - facts.answers.bank.length;
 }
 
 export function getFacts(db) {
