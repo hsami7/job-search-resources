@@ -37,8 +37,38 @@ function contractOf(text) {
   return Object.keys(CONTRACTS).filter((key) => CONTRACTS[key].some((alias) => mentions(t, alias)));
 }
 
+// A posting from a company or about a topic you never want: score 0 and say why.
+export function blockedBy(blacklist, job) {
+  const company = String(job.company ?? '').toLowerCase();
+  const hit = (blacklist?.companies ?? []).find((c) => c && company && (company === String(c).toLowerCase() || mentions(company, c)));
+  if (hit) return `company "${hit}" is on your blacklist`;
+  const text = `${job.title} ${job.description}`.toLowerCase();
+  const word = (blacklist?.keywords ?? []).find((k) => k && mentions(text, k));
+  return word ? `keyword "${word}" is on your blacklist` : '';
+}
+
+// Skills a posting lists, split into the ones you have and the ones you do not (never added to your CV by itself).
+export function skillGap(facts, job) {
+  const mine = new Set((facts.skills ?? []).map((s) => canonicalSkill(s.name)));
+  const have = []; const missing = [];
+  for (const s of job.skills ?? []) (mine.has(canonicalSkill(s)) ? have : missing).push(s);
+  return { have, missing };
+}
+
+const LEVELS = ['intern', 'junior', 'mid', 'senior', 'lead'];
+// The level a posting asks for, from its title first, then the years it demands. '' when it does not say.
+export function levelOf(job) {
+  const title = String(job.title ?? '').toLowerCase();
+  const rules = [['intern', ['intern', 'internship', 'stage', 'stagiaire', 'pfe', 'alternance', 'apprenti']], ['lead', ['lead', 'principal', 'head of', 'staff', 'manager', 'responsable', 'directeur', 'architect']],
+    ['senior', ['senior', 'sr', 'confirmé', 'confirme', 'expérimenté', 'experimente']], ['junior', ['junior', 'jr', 'débutant', 'debutant', 'entry level', 'entry-level', 'graduate']]];
+  for (const [level, terms] of rules) if (terms.some((t) => mentions(title, t))) return level;
+  const years = Math.max(0, ...[...`${job.title} ${job.description}`.matchAll(/(\d{1,2})\s*\+?\s*(?:ans|years?|yrs?)\b/gi)].map((m) => Number(m[1])).filter((n) => n < 30));
+  if (!years) return '';
+  return years >= 8 ? 'lead' : years >= 5 ? 'senior' : years >= 2 ? 'mid' : 'junior';
+}
+
 export function scoreJob(facts, job, weights) {
-  const w = { skills: 45, title: 25, location: 15, contract: 10, salary: 5, ...weights };
+  const w = { skills: 45, title: 25, location: 15, contract: 10, salary: 5, seniority: 10, ...weights };
   const text = `${job.title} ${job.description} ${(job.skills ?? []).join(' ')}`.toLowerCase();
   const parts = [];
 
@@ -103,6 +133,19 @@ export function scoreJob(facts, job, weights) {
   let sWhy = 'salary unknown';
   if (want && offeredSalary) { sPoints = offeredSalary >= want ? w.salary : 0; sWhy = offeredSalary >= want ? 'meets your minimum' : 'below your minimum'; }
   parts.push({ part: 'salary', points: sPoints, max: w.salary, why: sWhy });
+
+  // Seniority: same level full, one step apart half, further apart nothing; unknown on either side is neutral.
+  const mine = LEVELS.indexOf(facts.seniority);
+  const asked = levelOf(job);
+  const theirs = LEVELS.indexOf(asked);
+  let rPoints = Math.round(w.seniority / 2);
+  let rWhy = !asked ? 'posting does not say the level' : 'no level in profile';
+  if (mine >= 0 && theirs >= 0) {
+    const gap = Math.abs(mine - theirs);
+    rPoints = gap === 0 ? w.seniority : gap === 1 ? Math.round(w.seniority / 2) : 0;
+    rWhy = gap === 0 ? `level ${asked}` : `asks ${asked}, you are ${facts.seniority}`;
+  }
+  parts.push({ part: 'seniority', points: rPoints, max: w.seniority, why: rWhy });
 
   const max = parts.reduce((sum, p) => sum + p.max, 0) || 1;
   const score = Math.round((parts.reduce((sum, p) => sum + p.points, 0) / max) * 100);

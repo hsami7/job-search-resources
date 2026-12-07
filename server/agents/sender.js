@@ -7,6 +7,7 @@ import nodemailer from 'nodemailer';
 import { getSetting } from '../settings.js';
 import { DEFAULT_RUN, gmailSend } from '../composio.js';
 import { bankAnswer } from '../facts.js';
+import { detectChallenge } from '../challenge.js';
 
 const FREE_MAIL = new Set(['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.fr', 'hotmail.com', 'hotmail.fr', 'outlook.com', 'outlook.fr',
   'live.com', 'live.fr', 'msn.com', 'icloud.com', 'me.com', 'aol.com', 'gmx.com', 'gmx.fr', 'proton.me', 'protonmail.com', 'yandex.com',
@@ -134,6 +135,9 @@ export function chooseOption({ hint, options }, facts) {
   return '';
 }
 
+// Equal-opportunity questions are never learned into the answer bank.
+const SENSITIVE = /gender|ethnic|race|racial|disabilit|veteran|sexual|orientation|religio|pronoun|age\b|nationalit.*origin/i;
+
 // Field guesses from label, name, id, placeholder and aria-label.
 const FIELD_RULES = [
   { re: /first.?name|pr[ée]nom|given/i, value: (f) => f.contact.name.split(' ')[0] },
@@ -146,16 +150,26 @@ const FIELD_RULES = [
   { re: /website|portfolio|site web/i, value: (f) => f.contact.website },
   { re: /\bcity\b|ville|location/i, value: (f) => f.contact.city },
   { re: /salary|salaire|pr[ée]tention|compensation/i, value: (f) => f.minSalary },
-  { re: /notice|pr[ée]avis/i, value: (f) => f.answers.noticePeriod },
-  { re: /availab|disponib|start date/i, value: (f) => f.answers.availability },
-  { re: /work permit|authori[sz]ed|visa|permis/i, value: (f) => f.answers.workPermit },
+  { re: /notice|pr[ée]avis/i, value: (f) => f.answers?.noticePeriod },
+  { re: /availab|disponib|start date/i, value: (f) => f.answers?.availability },
+  { re: /work permit|authori[sz]ed|visa|permis/i, value: (f) => f.answers?.workPermit },
 ];
 
 // Fills what your facts can answer on an already-open page. Only visible
 // fields; your CV goes only into a CV/resume upload (or the single file field
 // when there is just one). Everything it cannot answer is listed for you.
 // A posting page often has only an "Apply" link; the form is one click behind it.
+// Company career pages (gh_jid) embed the Greenhouse form in an iframe the filler cannot reach: open the embed itself.
+async function openEmbeddedForm(page) {
+  const frame = page.frames().find((f) => f !== page.mainFrame() && /^https:\/\/[\w.-]*greenhouse\.io\/embed\/job_app/i.test(f.url()));
+  if (!frame) return false;
+  await page.goto(frame.url(), { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {});
+  await page.waitForTimeout(1500);
+  return true;
+}
+
 async function followApplyLink(page) {
+  if (await openEmbeddedForm(page)) return true;
   const inputs = await page.$$eval('input, textarea, select', (nodes) => nodes.filter((n) => !['hidden', 'submit', 'button', 'search', 'image'].includes((n.getAttribute('type') || '').toLowerCase()) && n.getBoundingClientRect().width > 0).length).catch(() => null);
   if (typeof inputs !== 'number' || inputs >= 3) return false;
   const label = /^\s*(apply( now| here| for this job| to this job)?|postuler( maintenant)?|candidater|je postule|apply & upload)\s*$/i;
@@ -228,7 +242,7 @@ export async function prefillForm(page, { facts, draft, pdfPath, letterPath }) {
       await target.fill(draft.letter.body).then(() => { filled += 1; }).catch(() => ask(f));
       continue;
     }
-    const rule = FIELD_RULES.find((r) => r.re.test(f.hint));
+    const rule = FIELD_RULES.find((r) => r.re.test(f.shown) || r.re.test(f.hint));
     const value = rule?.value(facts) || bankAnswer(facts, f.shown || f.hint);
     if (value) await target.fill(value).then(() => { filled += 1; }).catch(() => ask(f));
     else ask(f);
@@ -241,6 +255,8 @@ export async function prefillForm(page, { facts, draft, pdfPath, letterPath }) {
     if (pick) await page.locator(`[data-jobpilot="${pick.i}"]`).check().then(() => { filled += 1; }).catch(() => ask({ ...group[0], question }));
     else ask({ ...group[0], question });
   }
+  const wall = await detectChallenge(page).catch(() => ({ challenge: false }));
+  if (wall.challenge && wall.type !== 'security-challenge') unknown.push(`${wall.type === 'otp' ? 'verification code' : 'CAPTCHA'} (you solve it)`);
   return { filled, unknown: [...new Set(unknown)].slice(0, 20), asked };
 }
 
@@ -256,7 +272,7 @@ export async function readAnswers(page, asked) {
   const out = [];
   for (const f of asked) {
     const question = (f.question || f.shown || '').replace(/\s*\*\s*$/, '').trim();
-    if (!question || f.type === 'file' || f.type === 'checkbox') continue;
+    if (!question || f.type === 'file' || f.type === 'checkbox' || SENSITIVE.test(question)) continue;
     const value = f.type === 'radio'
       ? await page.evaluate((name) => { const r = [...document.querySelectorAll(`input[type=radio][name="${CSS.escape(name)}"]`)].find((x) => x.checked); return r ? (document.querySelector(`label[for="${CSS.escape(r.id)}"]`)?.textContent ?? r.closest('label')?.textContent ?? r.value).trim() : ''; }, f.name).catch(() => '')
       : f.tag === 'select'

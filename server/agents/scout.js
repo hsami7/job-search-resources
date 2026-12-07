@@ -57,7 +57,13 @@ export async function runSearch({ db, deps, query, location = '', kind = 'any', 
         const result = upsertPosting(db, site.id, p, { facts, weights });
         if (!result) continue;
         entry.found += 1;
-        if (result.created) entry.created += 1;
+        if (result.created) {
+          entry.created += 1;
+          const alertAt = Number(getSetting(db, 'alerts').minScore) || 0;
+          if (alertAt && result.job.score >= alertAt && (summary.alerts = (summary.alerts ?? 0) + 1) <= 5) {
+            deps.inbox?.add({ kind: 'good_match', code: 'good_match', params: { title: result.job.title, company: result.job.company, score: result.job.score }, silent: false });
+          }
+        }
       }
     } catch (error) {
       entry.status = error?.takeoverId ? 'needs_you' : error instanceof SiteBlocked ? 'blocked' : 'failed';

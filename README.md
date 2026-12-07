@@ -17,7 +17,7 @@ The full spec is in [SPEC.md](SPEC.md); the site list and how each one is read i
 ```bash
 npm install
 npm start            # http://127.0.0.1:4320
-npm test             # 97 tests, offline (fake AI vendor, fake mail, fake PDF, fake browser tab, RFC push vectors)
+npm test             # 103 tests, offline (fake AI vendor, fake mail, fake PDF, fake browser tab, RFC push vectors)
 ```
 
 Needs Node 24+ (built-in `node:sqlite`; `.node-version` pins 26.12.0) and Chrome, Chromium or Brave
@@ -105,6 +105,10 @@ test/                node:test suites
 
 ## Also in this version
 
+- **Verification walls:** a captcha, Cloudflare check, OTP or account-lock page is detected on searches (handed to Take control) and on application forms (listed as "you solve it"). Patterns are deliberately broad: a false alarm costs one click.
+- **Matching:** seniority scoring, a blacklist of companies and keywords (score 0, never auto-written), a per-posting skill gap, an on-demand AI fit check, and match alerts above a score you choose.
+- **Tracking:** Kanban board with drag and drop, funnel stats by site and by CV template, a calendar (.ics) of follow-ups and deadlines, and a one-line daily summary that says what waits for your approval.
+- **Reach:** a "Send to jobPilot" bookmarklet, ReKrute and MarocAnnonces selectors, Greenhouse company pages that embed the form, and an Arabic right-to-left interface (core screens; the rest falls back to English).
 - **Resume reading:** PDF (two columns, accents, Arabic names in reading order) and DOCX. A scanned PDF is read with OCR when `tesseract` + `pdftoppm` are installed, or when `JOBPILOT_OCR` names a program that prints a PDF's text.
 - **Forms:** follows a posting's Apply link, opens Lever/Ashby form pages directly, fills text fields, drop-downs and yes/no radio groups from your facts. It never ticks consent boxes. What you type into the fields it left to you is saved under Profile → Saved answers when you press "I submitted it", and filled next time.
 - **By design not automated:** Workday (needs your account), LinkedIn and Indeed (their terms forbid automation). Those pages are opened for you.

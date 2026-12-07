@@ -5,6 +5,7 @@ import { now, parseJson } from '../db.js';
 import { logEvent } from '../events.js';
 import { UNTRUSTED_RULE, untrusted } from '../ai.js';
 import { PRESETS } from './presets.js';
+import { detectChallenge } from '../challenge.js';
 import { SiteBlocked, assertPublicUrl, checkBlocked, fetchJson, fetchText, fillTemplateUrl, htmlToText, matchesQuery, robotsAllows, sleep } from './web.js';
 
 const strip = (html) => htmlToText(String(html ?? '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
@@ -96,6 +97,8 @@ const ADAPTERS = {
       try {
         checkStatus(status, host);
         checkBlocked(`${await page.title().catch(() => '')}\n${await page.evaluate(() => document.body?.innerText ?? '').catch(() => '')}`, host);
+        const wall = await detectChallenge(page);
+        if (wall.challenge) throw new SiteBlocked(`${host} shows a ${wall.type} check`);
       } catch (error) {
         if (error instanceof SiteBlocked) handed = await handOver(deps, site, page, error);
         throw error;
@@ -104,12 +107,12 @@ const ADAPTERS = {
         const items = await page.$$eval(config.selectors.item, (nodes, sel) => nodes.map((node) => {
           const pick = (q) => (q ? node.querySelector(q) : null);
           const link = pick(sel.link) ?? node.querySelector('a[href]');
-          return {
-            title: (pick(sel.title)?.textContent ?? '').trim(),
-            company: (pick(sel.company)?.textContent ?? '').trim(),
-            location: (pick(sel.location)?.textContent ?? '').trim(),
-            url: link?.href ?? '',
-          };
+          let title = (pick(sel.title)?.textContent ?? '').replace(/\s+/g, ' ').trim();
+          let location = (pick(sel.location)?.textContent ?? '').trim();
+          const lines = (node.innerText ?? '').split('\n').map((s) => s.trim()).filter(Boolean);
+          if (!title) { title = lines[0] ?? ''; if (!location && !sel.location) location = lines[1] ?? ''; }
+          else if (!location && title.includes(' | ')) { const [t, ...rest] = title.split(' | '); title = t.trim(); location = rest.join(' ').trim(); }
+          return { title, company: (pick(sel.company)?.textContent ?? '').trim(), location, url: link?.href ?? '' };
         }), config.selectors);
         return items.slice(0, max);
       }

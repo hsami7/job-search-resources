@@ -73,7 +73,7 @@ function render(...nodes) {
 
 // --- navigation ---------------------------------------------------------------
 const NAV = [
-  ['home', '⌂'], ['search', '⌕', 'desktop-only'], ['jobs', '☰'], ['queue', '✉'], ['inbox', '!'],
+  ['home', '⌂'], ['search', '⌕', 'desktop-only'], ['jobs', '☰'], ['queue', '✉'], ['inbox', '!'], ['stats', '▤', 'desktop-only'],
   ['profile', '☺', 'desktop-only'], ['sites', '◎', 'desktop-only'], ['accounts', '⚿', 'desktop-only'], ['ai', '✦', 'desktop-only'], ['settings', '⚙', 'desktop-only'], ['more', '…', 'mobile-only'],
 ];
 
@@ -85,7 +85,7 @@ function renderNav(active) {
   }));
 }
 
-const SCREENS = { home, search, jobs, job: jobDetail, queue, app: applicationDetail, inbox, profile, sites, accounts, ai, settings, more, control };
+const SCREENS = { stats, clip, home, search, jobs, job: jobDetail, queue, app: applicationDetail, inbox, profile, sites, accounts, ai, settings, more, control };
 
 // Screens with unsaved edits register here; leaving asks first.
 let unsaved = null;
@@ -205,6 +205,7 @@ async function search() {
 const JOB_STATES = ['new', 'saved', 'applied', 'replied', 'interview', 'offer', 'rejected', 'ghosted'];
 const jobFilters = { state: '', kind: '', minScore: '', q: '', sort: 'score' };
 let jobsShown = 100;
+let jobView = 'list';
 
 async function jobs() {
   const params = new URLSearchParams(Object.entries(jobFilters).filter(([, v]) => v !== ''));
@@ -218,12 +219,31 @@ async function jobs() {
     field('search', textInput(jobFilters.q, { onchange: onFilter('q') })),
     field('sort', select(jobFilters.sort, ['score', 'newest', 'company', 'deadline'].map((k) => [k, t(`sort_${k}`)]), { onchange: onFilter('sort') })));
   render(
-    h('div', { class: 'row between' }, h('h1', { text: `${t('jobs')} (${res.body?.total ?? 0})` }), h('button', { class: 'ghost small', onclick: addJobForm }, t('addJob'))),
+    h('div', { class: 'row between' }, h('h1', { text: `${t('jobs')} (${res.body?.total ?? 0})` }), h('div', { class: 'row' },
+      h('button', { class: 'ghost small', onclick: () => { jobView = jobView === 'list' ? 'board' : 'list'; jobs(); } }, jobView === 'list' ? t('boardView') : t('listView')), h('button', { class: 'ghost small', onclick: addJobForm }, t('addJob')))),
     h('div', { id: 'add-job' }),
     filters,
-    res.ok && res.body.jobs.length ? res.body.jobs.map(jobCard) : h('p', { class: 'muted', text: t('none') }),
+    res.ok && res.body.jobs.length ? (jobView === 'board' ? board(res.body.jobs) : res.body.jobs.map(jobCard)) : h('p', { class: 'muted', text: t('none') }),
     res.ok && res.body.total > res.body.jobs.length
       ? h('button', { class: 'ghost', onclick: () => { jobsShown = Math.min(jobsShown + 100, 500); jobs(); } }, `${t('loadMore')} (${res.body.jobs.length}/${res.body.total})`) : null);
+}
+
+// Kanban: one column per state; drag a card to another column to change its state.
+function board(list) {
+  return h('div', { class: 'board' }, JOB_STATES.map((state) => {
+    const col = h('div', { class: 'column', 'data-state': state,
+      ondragover: (e) => { e.preventDefault(); col.classList.add('over'); }, ondragleave: () => col.classList.remove('over'),
+      ondrop: async (e) => {
+        e.preventDefault(); col.classList.remove('over');
+        const id = e.dataTransfer.getData('text/plain'); if (!id) return;
+        const r = await api(`/api/jobs/${id}`, { method: 'PATCH', body: { state } });
+        if (!r.ok) toast(errorText(r)); jobs();
+      } },
+    h('h3', { text: `${t(`state_${state}`)} (${list.filter((j) => j.state === state).length})` }),
+    list.filter((j) => j.state === state).map((j) => h('div', { class: 'card small', draggable: 'true', ondragstart: (e) => e.dataTransfer.setData('text/plain', j.id) },
+      h('a', { class: 'title', href: `#/job/${j.id}`, text: j.title }), h('div', { class: 'muted', text: j.company || '' }), h('span', { class: scoreClass(j.score), text: j.score }))));
+    return col;
+  }));
 }
 
 function jobCard(job) {
@@ -255,7 +275,7 @@ function addJobForm() {
 async function jobDetail(id) {
   const res = await api(`/api/jobs/${encodeURIComponent(id)}`);
   if (!res.ok) return render(h('p', { text: errorText(res) }));
-  const { job, applicationId } = res.body;
+  const { job, applicationId, gap } = res.body;
   const notes = h('textarea', { value: job.notes });
   const stateSel = select(job.state, JOB_STATES.map((s) => [s, t(`state_${s}`)]), { onchange: async (e) => { const r = await api(`/api/jobs/${id}`, { method: 'PATCH', body: { state: e.target.value } }); toast(r.ok ? t('saved') : errorText(r)); } });
   const coachOut = h('div');
@@ -284,11 +304,45 @@ async function jobDetail(id) {
       h('div', { class: 'fields' }, field('state', stateSel)),
       field('notes', notes), h('button', { class: 'ghost small', onclick: async () => { const r = await api(`/api/jobs/${id}`, { method: 'PATCH', body: { notes: notes.value } }); toast(r.ok ? t('saved') : errorText(r)); } }, t('save'))),
     h('div', { class: 'panel' }, h('div', { class: 'row' }, coach(t('followUpDraft'), 'followup', { kind: 'followup' }, showDraft), coach(t('thanksDraft'), 'followup', { kind: 'thanks' }, showDraft), coach(t('prepSheet'), 'prep', {}, showPrep)), coachOut),
+    h('div', { class: 'panel' }, h('h2', { text: t('aiFit') }), h('p', { class: 'small muted', text: t('aiFitHelp') }), h('div', { id: 'ai-fit' }),
+      h('button', { class: 'ghost small', onclick: async (e) => {
+        e.target.disabled = true;
+        const r = await api(`/api/jobs/${id}/fit`, { method: 'POST', body: {} });
+        e.target.disabled = false;
+        if (!r.ok) { toast(errorText(r)); return; }
+        $('ai-fit').replaceChildren(h('p', {}, h('strong', { text: `${r.body.fit}/100 ` }), r.body.verdict),
+          r.body.strengths.length ? h('ul', {}, r.body.strengths.map((x) => h('li', { text: `+ ${x}` }))) : null, r.body.gaps.length ? h('ul', {}, r.body.gaps.map((x) => h('li', { text: `− ${x}` }))) : null);
+      } }, t('askAiFit'))),
+    gap && (gap.have.length || gap.missing.length) ? h('div', { class: 'panel' }, h('h2', { text: t('skillGap') }),
+      gap.have.length ? h('p', {}, h('strong', { text: `${t('youHave')}: ` }), gap.have.join(', ')) : null,
+      gap.missing.length ? h('p', {}, h('strong', { text: `${t('youLack')}: ` }), gap.missing.join(', ')) : null,
+      gap.missing.length ? h('p', { class: 'small muted', text: t('skillGapHelp') }) : null) : null,
     h('div', { class: 'panel' }, h('h2', { text: t('why') }),
       h('table', {}, job.scoreParts.map((p) => h('tr', {}, h('td', { text: p.part }), h('td', { text: `${p.points}/${p.max}` }), h('td', { class: 'muted', text: p.why }))))),
     job.sources?.length ? h('div', { class: 'panel' }, h('h2', { text: t('foundOn') }), job.sources.map((s) => h('div', { class: 'small' }, `${s.siteId}: `, h('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer', text: s.url })))) : null,
     h('div', { class: 'panel' }, h('h2', { text: t('description') }), h('pre', { class: 'text', text: job.description || '—' })),
     h('button', { class: 'danger small', onclick: async () => { if (!confirm(t('confirmDelete'))) return; await api(`/api/jobs/${id}`, { method: 'DELETE' }); location.hash = '#/jobs'; } }, t('delete')));
+}
+
+// --- stats ----------------------------------------------------------------------
+async function stats() {
+  const res = await api('/api/stats');
+  if (!res.ok) { render(h('h1', { text: t('stats') }), h('p', { class: 'notice', text: errorText(res) })); return; }
+  const { total, bySite, byTemplate } = res.body;
+  const rows = (list) => list.length ? h('table', {}, h('tr', {}, ['', t('state_applied'), t('state_replied'), t('state_interview'), t('state_offer'), t('replyRate')].map((x) => h('th', { text: x }))),
+    list.map((r) => h('tr', {}, h('td', { text: r.key }), h('td', { text: r.applied }), h('td', { text: r.replied }), h('td', { text: r.interview }), h('td', { text: r.offer }), h('td', { text: `${r.replyRate}%` })))) : h('p', { class: 'muted', text: t('none') });
+  render(h('h1', { text: t('stats') }),
+    h('div', { class: 'panel' }, h('h2', { text: t('funnel') }), rows([{ key: t('allSites'), ...total }])),
+    h('div', { class: 'panel' }, h('h2', { text: t('bySite') }), rows(bySite)),
+    h('div', { class: 'panel' }, h('h2', { text: t('byCv') }), rows(byTemplate)));
+}
+
+// --- clipper: the bookmarklet lands here with the page you were reading ------------------
+async function clip(url) {
+  render(h('h1', { text: t('importLink') }), h('p', { class: 'muted', text: url || '' }));
+  const r = await api('/api/jobs/import', { method: 'POST', body: { url } });
+  if (r.ok) location.hash = `#/job/${r.body.job.id}`;
+  else render(h('h1', { text: t('importLink') }), h('p', { class: 'notice', text: errorText(r) }), h('a', { href: '#/jobs' }, h('button', { class: 'ghost' }, t('jobs'))));
 }
 
 // --- applications -------------------------------------------------------------
@@ -481,6 +535,7 @@ async function profile() {
         field('locations', h('textarea', { value: facts.locations.join('\n'), oninput: (e) => { facts.locations = lines(e.target.value); } })),
         field('contractTypes', h('textarea', { value: facts.contractTypes.join('\n'), oninput: (e) => { facts.contractTypes = lines(e.target.value); } })),
         field('remote', select(facts.remote, [['either', t('remoteEither')], ['yes', t('remoteYes')], ['no', t('remoteNo')]], { onchange: (e) => { facts.remote = e.target.value; } })),
+        field('seniority', select(facts.seniority || '', [['', t('lvl_none')], ...['intern', 'junior', 'mid', 'senior', 'lead'].map((l) => [l, t(`lvl_${l}`)])], { onchange: (e) => { facts.seniority = e.target.value; } })),
         field('minSalary', textInput('', bind(facts, 'minSalary')))),
       h('div', { class: 'row' }, ['job', 'internship'].map((k) => check(k === 'job' ? 'kindJob' : 'kindInternship', facts.kinds.includes(k), (e) => {
         facts.kinds = e.target.checked ? [...new Set([...facts.kinds, k])] : facts.kinds.filter((x) => x !== k);
@@ -754,6 +809,9 @@ async function settings() {
 
   // limits
   const l = s.limits;
+  const alertMin = textInput(String(s.alerts?.minScore ?? 0), { type: 'number', min: 0, max: 100 });
+  const blCompanies = h('textarea', { value: (s.blacklist?.companies ?? []).join('\n') });
+  const blKeywords = h('textarea', { value: (s.blacklist?.keywords ?? []).join('\n') });
   const lf = {
     dailySpend: textInput(l.dailySpend ?? '', { type: 'number', step: 'any', min: 0 }),
     dailyApplications: textInput(l.dailyApplications ?? '', { type: 'number', min: 0 }),
@@ -787,10 +845,18 @@ async function settings() {
 
   render(
     h('h1', { text: t('settings') }),
-    h('div', { class: 'panel' }, field('language', select(getLanguage(), [['en', 'English'], ['fr', 'Français']], { onchange: (e) => save({ language: e.target.value }) }))),
+    h('div', { class: 'panel' }, field('language', select(getLanguage(), [['en', 'English'], ['fr', 'Français'], ['ar', 'العربية']], { onchange: (e) => save({ language: e.target.value }) }))),
     h('div', { class: 'panel' }, h('h2', { text: t('schedule') }), h('label', { class: 'check' }, schedEnabled, t('scheduleEnabled')), field('time', time),
       h('div', { class: 'row between' }, h('h3', { text: t('queries') }), h('button', { class: 'ghost small', onclick: () => { queries.push({ query: '', location: '', kind: 'any' }); drawQueries(); } }, t('add'))),
       qBox, h('button', { onclick: () => save({ schedule: { enabled: schedEnabled.checked, time: time.value, queries } }) }, t('save'))),
+    h('div', { class: 'panel' }, h('h2', { text: t('blacklist') }), h('p', { class: 'small muted', text: t('blacklistHelp') }),
+      field('blCompanies', blCompanies), field('blKeywords', blKeywords),
+      h('div', { class: 'row' }, h('button', { onclick: () => save({ blacklist: { companies: lines(blCompanies.value), keywords: lines(blKeywords.value) } }) }, t('save')),
+        h('a', { href: '/api/calendar.ics', download: 'jobpilot.ics' }, h('button', { class: 'ghost' }, t('calendarExport'))))),
+    h('div', { class: 'panel' }, h('h2', { text: t('alertsTitle') }), h('p', { class: 'small muted', text: t('alertsHelp') }),
+      field('alertMin', alertMin), h('button', { onclick: () => save({ alerts: { minScore: alertMin.value } }) }, t('save')),
+      h('h3', { text: t('clipper') }), h('p', { class: 'small muted', text: t('clipperHelp') }),
+      h('a', { class: 'button ghost', href: `javascript:(()=>{location.href='${location.origin}/#/clip/'+encodeURIComponent(location.href)})()`, onclick: (e) => e.preventDefault(), text: t('clipperName') })),
     h('div', { class: 'panel' }, h('h2', { text: t('limits') }), h('div', { class: 'fields' },
       field('dailySpend', lf.dailySpend), field('dailyApplications', lf.dailyApplications), field('maxRounds', lf.maxRounds), field('minScore', lf.minScore)),
     h('label', { class: 'check' }, lf.autoWrite, t('autoWrite')),

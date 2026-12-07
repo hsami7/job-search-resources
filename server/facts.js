@@ -10,6 +10,7 @@ const strList = (v, max = 100) => [...new Set(list(v).map((x) => str(x, max)).fi
 export const EMPTY_FACTS = Object.freeze({
   contact: { name: '', email: '', phone: '', city: '', country: '', linkedin: '', github: '', website: '' },
   headline: '',
+  seniority: '', // '' | intern | junior | mid | senior | lead
   summary: '',
   targetTitles: [],
   skills: [],
@@ -59,6 +60,7 @@ export function normalizeFacts(input = {}) {
   return {
     contact: Object.fromEntries(Object.keys(EMPTY_FACTS.contact).map((k) => [k, str(c[k], 200)])),
     headline: str(f.headline, 200),
+    seniority: ['intern', 'junior', 'mid', 'senior', 'lead'].includes(f.seniority) ? f.seniority : '',
     summary: str(f.summary, 2000),
     targetTitles: strList(f.targetTitles),
     skills: list(f.skills)

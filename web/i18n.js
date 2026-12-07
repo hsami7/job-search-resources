@@ -35,6 +35,9 @@ const en = {
   contact: 'Contact', name: 'Name', phone: 'Phone', city: 'City', country: 'Country', headline: 'Headline', summary: 'Summary',
   targetTitles: 'Target titles (one per line)', skills: 'Skills', level: 'Level 1-5', experience: 'Experience', education: 'Education',
   projects: 'Projects', certificates: 'Certificates', languages: 'Languages', locations: 'Locations (one per line)', remote: 'Remote',
+  stats: 'Stats', funnel: 'Funnel', bySite: 'By site', byCv: 'By CV template', allSites: 'All', replyRate: 'Reply rate', boardView: 'Board', listView: 'List', aiFit: 'AI fit check', aiFitHelp: 'One model call reads your facts and this posting and judges the match by meaning, which keywords miss. It costs a few cents and does not change the score.', askAiFit: 'Check fit', alertsTitle: 'Match alerts', alertsHelp: 'Get a note and a push for every new posting scoring at least this much (0 = off).', alertMin: 'Minimum score', clipper: 'Clipper', clipperHelp: 'Drag this to your bookmarks bar. On any job posting, click it to import the page here.', clipperName: 'Send to jobPilot', nav_stats: 'Stats',
+  skillGap: 'Skills in this posting', youHave: 'You have', youLack: 'You do not list', skillGapHelp: 'The Writer never claims a skill that is not in your facts. Add it to your profile only if it is true.', blacklist: 'Never show me', blacklistHelp: 'Companies and keywords, one per line. Matching postings score 0 and are never written automatically.', blCompanies: 'Companies', blKeywords: 'Keywords', calendarExport: 'Download calendar (.ics)',
+  seniority: 'Seniority', lvl_none: 'Not set', lvl_intern: 'Intern', lvl_junior: 'Junior', lvl_mid: 'Mid', lvl_senior: 'Senior', lvl_lead: 'Lead',
   remoteYes: 'Remote only', remoteNo: 'On site only', remoteEither: 'Either', minSalary: 'Minimum salary', contractTypes: 'Contract types (one per line)',
   lookingFor: 'Looking for', answers: 'Answers for forms', workPermit: 'Work permit', noticePeriod: 'Notice period', availability: 'Available from',
   other: 'Other', start_: 'Start', end_: 'End', bullets: 'Bullets (one per line)', degree: 'Degree', school: 'School', details: 'Details',
@@ -134,6 +137,9 @@ const fr = {
   city: 'Ville', country: 'Pays', headline: 'Titre', summary: 'Résumé', targetTitles: 'Postes visés (un par ligne)', skills: 'Compétences',
   level: 'Niveau 1-5', experience: 'Expérience', education: 'Formation', projects: 'Projets', certificates: 'Certifications',
   languages: 'Langues', locations: 'Lieux (un par ligne)', remote: 'Télétravail', remoteYes: 'Télétravail seulement', remoteNo: 'Sur site seulement',
+  stats: 'Stats', funnel: 'Entonnoir', bySite: 'Par site', byCv: 'Par modèle de CV', allSites: 'Tous', replyRate: 'Taux de réponse', boardView: 'Tableau', listView: 'Liste', aiFit: 'Analyse IA', aiFitHelp: 'Un appel au modèle lit vos faits et l\'offre et juge la correspondance par le sens, ce que les mots-clés ratent. Quelques centimes ; le score ne change pas.', askAiFit: 'Analyser', alertsTitle: 'Alertes', alertsHelp: 'Une notification et un push pour chaque nouvelle offre au score minimum choisi (0 = désactivé).', alertMin: 'Score minimum', clipper: 'Clipper', clipperHelp: 'Glissez ce lien dans votre barre de favoris. Sur une offre, cliquez dessus pour l\'importer ici.', clipperName: 'Envoyer à jobPilot', nav_stats: 'Stats',
+  skillGap: 'Compétences de l\'offre', youHave: 'Vous avez', youLack: 'Absentes de votre profil', skillGapHelp: 'Le rédacteur ne prétend jamais une compétence absente de vos faits. Ajoutez-la seulement si c\'est vrai.', blacklist: 'Ne plus me montrer', blacklistHelp: 'Entreprises et mots-clés, un par ligne. Les offres concernées ont un score de 0 et ne sont jamais rédigées automatiquement.', blCompanies: 'Entreprises', blKeywords: 'Mots-clés', calendarExport: 'Télécharger le calendrier (.ics)',
+  seniority: 'Niveau', lvl_none: 'Non précisé', lvl_intern: 'Stagiaire', lvl_junior: 'Junior', lvl_mid: 'Confirmé', lvl_senior: 'Senior', lvl_lead: 'Lead',
   remoteEither: 'Les deux', minSalary: 'Salaire minimum', contractTypes: 'Types de contrat (un par ligne)', lookingFor: 'Je cherche',
   answers: 'Réponses pour les formulaires', workPermit: 'Permis de travail', noticePeriod: 'Préavis', availability: 'Disponible à partir de',
   other: 'Autre', start_: 'Début', end_: 'Fin', bullets: 'Points (un par ligne)', degree: 'Diplôme', school: 'École', details: 'Détails',
@@ -202,12 +208,46 @@ const fr = {
   nav_queue: 'Candid.', nav_settings: 'Réglages',
 };
 
-const dictionaries = { en, fr };
+
+// Arabic (right to left). Keys missing here fall back to English.
+const ar = {
+  appName: 'jobPilot', home: 'الرئيسية', search: 'بحث', jobs: 'الوظائف', queue: 'الطلبات', inbox: 'الوارد', stats: 'إحصائيات',
+  profile: 'الملف الشخصي', sites: 'المواقع', ai: 'الذكاء الاصطناعي', settings: 'الإعدادات', more: 'المزيد', accounts: 'الحسابات',
+  save: 'حفظ', saved: 'تم الحفظ', cancel: 'إلغاء', delete: 'حذف', edit: 'تعديل', add: 'إضافة', test: 'اختبار', close: 'إغلاق',
+  loading: '…جارٍ التحميل', offline: 'غير متصل: عرض آخر البيانات المحمّلة.', error: 'خطأ', none: 'لا شيء هنا بعد.', confirmDelete: 'حذف نهائي؟',
+  todayTitle: 'اليوم', spent: 'إنفاق الذكاء الاصطناعي اليوم', sentToday: 'أُرسل اليوم', jobsTotal: 'الوظائف', waiting: 'بانتظارك',
+  setupTitle: 'قبل أن يعمل الوكلاء', setupFacts: 'راجع بياناتك المهنية واحفظها', setupAi: 'أضف مزوّد ذكاء اصطناعي واختر نموذجاً لكل وكيل', setupSites: 'فعّل موقعاً واحداً على الأقل',
+  searchTitle: 'ابحث عن وظائف وتدريبات', query: 'المسمى الوظيفي أو الموضوع', location: 'المدينة (اختياري)', kind: 'النوع',
+  kindAny: 'وظائف وتدريبات', kindJob: 'وظائف', kindInternship: 'تدريبات', start: 'ابدأ البحث', recent: 'عمليات البحث الأخيرة',
+  searchStarted: 'بدأ البحث. تظهر النتائج في الوظائف، وسيخبرك الوارد عند الانتهاء.', enabledSites: 'المواقع المفعّلة',
+  state: 'الحالة', minScore: 'أدنى درجة', allStates: 'كل الحالات', openPosting: 'فتح الإعلان', notes: 'ملاحظات', why: 'سبب هذه الدرجة', foundOn: 'وُجد في',
+  deadline: 'آخر أجل', applyBy: 'التقديم عبر', addJob: 'إضافة وظيفة يدوياً', title: 'العنوان', company: 'الشركة', description: 'الوصف', link: 'الرابط', email: 'البريد الإلكتروني',
+  status: 'الحالة', approve: 'اعتماد وإرسال', reject: 'إسقاط', retry: 'إعادة الكتابة', markSent: 'تعليم كمُرسَل', subject: 'الموضوع', letter: 'الرسالة',
+  st_writing: 'قيد الكتابة', st_paused: 'متوقف', st_needs_you: 'يحتاجك', st_queued: 'جاهز للاعتماد', st_sending: 'قيد الإرسال', st_form_open: 'النموذج مفتوح', st_sent: 'أُرسل', st_failed: 'فشل', st_rejected: 'أُسقط',
+  done: 'تم', showAll: 'إظهار ما أُجيب عنه',
+  factsTitle: 'البيانات المهنية', factsHelp: 'لا يستخدم الكاتب إلا هذه البيانات، ولا يخترع شيئاً.', uploadResume: 'ارفع السيرة الذاتية (PDF أو DOCX)', pasteResume: 'أو الصق نص سيرتك',
+  readWithAi: 'املأ من السيرة بالذكاء الاصطناعي', reviewed: 'راجعت هذه البيانات ويمكن للوكلاء استخدامها',
+  contact: 'الاتصال', name: 'الاسم', phone: 'الهاتف', city: 'المدينة', country: 'البلد', headline: 'العنوان المهني', summary: 'الملخص',
+  skills: 'المهارات', level: 'المستوى 1-5', experience: 'الخبرة', education: 'التعليم', projects: 'المشاريع', certificates: 'الشهادات', languages: 'اللغات',
+  remote: 'العمل عن بُعد', remoteYes: 'عن بُعد فقط', remoteNo: 'في المكان فقط', remoteEither: 'كلاهما', minSalary: 'أدنى راتب', lookingFor: 'أبحث عن',
+  seniority: 'المستوى المهني', lvl_none: 'غير محدد', lvl_intern: 'متدرب', lvl_junior: 'مبتدئ', lvl_mid: 'متوسط', lvl_senior: 'خبير', lvl_lead: 'قائد',
+  state_new: 'جديد', state_saved: 'محفوظ', state_applied: 'تم التقديم', state_replied: 'تم الرد', state_interview: 'مقابلة', state_offer: 'عرض', state_rejected: 'مرفوض', state_ghosted: 'بلا جواب',
+  boardView: 'لوحة', listView: 'قائمة', funnel: 'القمع', bySite: 'حسب الموقع', byCv: 'حسب قالب السيرة', allSites: 'الكل', replyRate: 'نسبة الرد',
+  aiFit: 'تقييم الذكاء الاصطناعي', askAiFit: 'قيّم', alertsTitle: 'تنبيهات', alertMin: 'أدنى درجة', blacklist: 'لا تُظهر لي', blCompanies: 'الشركات', blKeywords: 'كلمات مفتاحية',
+  skillGap: 'مهارات الإعلان', youHave: 'لديك', youLack: 'غير مذكورة في ملفك', calendarExport: 'تنزيل التقويم (.ics)',
+  importLink: 'استيراد من رابط', followUpDraft: 'مسودة رسالة متابعة', thanksDraft: 'مسودة رسالة شكر', prepSheet: 'التحضير للمقابلة', prepTitle: 'التحضير للمقابلة',
+  language: 'لغة الواجهة', schedule: 'التشغيل اليومي', scheduleEnabled: 'شغّل كل يوم', time: 'الوقت', limits: 'الحدود', takeControl: 'تولَّ التحكم',
+  iSubmitted: 'قدّمته بنفسي', doneContinue: 'تم، تابع', signOut: 'تسجيل الخروج', sort: 'الترتيب', sort_score: 'الأفضل تطابقاً', sort_newest: 'الأحدث', sort_company: 'الشركة', sort_deadline: 'آخر أجل',
+  loadMore: 'عرض المزيد', followUps: 'متابعات مستحقة', nav_queue: 'الطلبات', nav_settings: 'الإعدادات',
+};
+
+const dictionaries = { en, fr, ar };
 let current = 'en';
 
 export function setLanguage(lang) {
   current = dictionaries[lang] ? lang : 'en';
   document.documentElement.lang = current;
+  document.documentElement.dir = current === 'ar' ? 'rtl' : 'ltr';
 }
 export const getLanguage = () => current;
 export const t = (key) => dictionaries[current][key] ?? en[key] ?? key;

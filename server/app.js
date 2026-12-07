@@ -8,6 +8,10 @@ import { getFacts, saveFacts } from './facts.js';
 import { MAX_RESUME_BYTES, latestResume, storeResume } from './resume.js';
 import { importPosting } from './import.js';
 import { prepSheet, writeFollowUp } from './agents/coach.js';
+import { semanticFit } from './agents/fit.js';
+import { funnel } from './stats.js';
+import { buildIcs } from './calendar.js';
+import { skillGap } from './scoring.js';
 import { JOB_STATES, deleteJob, dueFollowUps, getJob, listJobs, rescoreAll, updateJob, upsertPosting } from './jobs.js';
 import { allSettings, getSetting, setSetting } from './settings.js';
 import { AiNotConfigured, LimitReached, PROVIDER_PRESETS, deleteProvider, listProviders, saveProvider, spentToday } from './ai.js';
@@ -100,7 +104,7 @@ export function createApp(ctx) {
     const job = getJob(db, id);
     if (!job) return [404, { error: 'not_found' }];
     const app = db.prepare('SELECT id FROM applications WHERE job_id = ?').get(id);
-    return [200, { job, applicationId: app?.id ?? null, events: listEvents(db, { entityId: id, limit: 50 }) }];
+    return [200, { job, gap: skillGap(getFacts(db).facts, job), applicationId: app?.id ?? null, events: listEvents(db, { entityId: id, limit: 50 }) }];
   });
   route('PATCH', /^\/api\/jobs\/([\w-]+)$/, async (req, res, url, [id]) => {
     const body = await readJson(req);
@@ -116,6 +120,13 @@ export function createApp(ctx) {
     const body = await readJson(req);
     return [200, await writeFollowUp(ai, { facts: getFacts(db).facts, job, kind: body.kind === 'thanks' ? 'thanks' : 'followup', language: body.language })];
   });
+  route('POST', /^\/api\/jobs\/([\w-]+)\/fit$/, async (req, res, url, [id]) => {
+    const job = getJob(db, id);
+    if (!job) return [404, { error: 'not_found' }];
+    const result = await semanticFit(ai, { facts: getFacts(db).facts, job });
+    return result.error ? [422, result] : [200, result];
+  });
+  route('GET', /^\/api\/stats$/, () => [200, funnel(db)]);
   route('POST', /^\/api\/jobs\/([\w-]+)\/prep$/, async (req, res, url, [id]) => {
     const job = getJob(db, id);
     if (!job) return [404, { error: 'not_found' }];
@@ -256,6 +267,12 @@ export function createApp(ctx) {
     runs: db.prepare('SELECT agent, model, round, tokens_in AS tokensIn, tokens_out AS tokensOut, cost, result, created_at AS at FROM agent_runs ORDER BY id DESC LIMIT 100').all(),
   }]);
 
+  route('GET', /^\/api\/calendar\.ics$/, (req, res) => {
+    const ics = buildIcs(listJobs(db, { limit: 500 }).jobs);
+    res.writeHead(200, { 'content-type': 'text/calendar; charset=utf-8', 'content-disposition': 'attachment; filename="jobpilot.ics"', 'cache-control': 'no-store' });
+    res.end(ics);
+    return null;
+  });
   route('GET', /^\/api\/followups$/, () => [200, { jobs: dueFollowUps(db) }]);
 
   // --- this device: sign out, push notifications ----------------------------
@@ -346,7 +363,7 @@ export function createApp(ctx) {
   function applySettings(input) {
     const num = (v, min, max) => (v === null || v === '' || v === undefined ? null : Math.min(Math.max(Number(v), min), max));
     if (input.language !== undefined) {
-      if (!['en', 'fr'].includes(input.language)) return { error: 'invalid_language' };
+      if (!['en', 'fr', 'ar'].includes(input.language)) return { error: 'invalid_language' };
       setSetting(db, 'language', input.language);
     }
     if (input.schedule) {
@@ -388,6 +405,12 @@ export function createApp(ctx) {
       const letter = getTemplate(db, input.templates.letter);
       if ((resume && resume.kind !== 'resume') || (letter && letter.kind !== 'letter')) return { error: 'template_kind_mismatch' };
       setSetting(db, 'templates', { resume: resume?.id ?? 'default-resume-html', letter: letter?.id ?? 'default-letter-html' });
+    }
+    if (input.alerts) setSetting(db, 'alerts', { minScore: Math.min(Math.max(Math.round(Number(input.alerts.minScore) || 0), 0), 100) });
+    if (input.blacklist) {
+      const clean = (v) => [...new Set((Array.isArray(v) ? v : []).map((x) => String(x).trim().slice(0, 80)).filter(Boolean))].slice(0, 200);
+      setSetting(db, 'blacklist', { companies: clean(input.blacklist.companies), keywords: clean(input.blacklist.keywords) });
+      rescoreAll(db, { facts: getFacts(db).facts, weights: getSetting(db, 'weights') });
     }
     if (input.weights) {
       const w = Object.fromEntries(['skills', 'title', 'location', 'contract', 'salary'].map((k) => [k, Math.min(Math.max(Number(input.weights[k]) || 0, 0), 100)]));

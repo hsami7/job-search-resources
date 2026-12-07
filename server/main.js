@@ -84,7 +84,9 @@ async function tick() {
       const started = pipeline.autoStart();
       const due = dueFollowUps(db).length;
       setSetting(db, 'lastDailyRun', today);
-      inbox.add({ kind: 'daily_done', code: 'daily_done', params: { found, created, started, due } });
+      const ready = Number(db.prepare("SELECT COUNT(*) AS n FROM inbox WHERE kind = 'ready' AND answered_at IS NULL").get().n);
+      const replies = Number(db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE state = 'replied'").get().n);
+      inbox.add({ kind: 'daily_done', code: 'daily_done', params: { found, created, started, due, ready, replies } });
     } catch (error) {
       inbox.add({ kind: 'failed', code: 'daily_failed', params: { error: error.message } });
     } finally {

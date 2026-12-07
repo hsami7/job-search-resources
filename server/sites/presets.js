@@ -3,7 +3,7 @@
 // and fix the URL or add selectors in Settings -> Sites.
 const custom = (id, name, region, searchUrl, extra = {}) => ({
   id, name, region, kind: 'custom',
-  config: { searchUrl, mode: extra.mode ?? 'fetch', selectors: {} },
+  config: { searchUrl, mode: extra.mode ?? 'fetch', selectors: extra.selectors ?? {} },
   needsLogin: Boolean(extra.needsLogin),
   rateMs: extra.rateMs ?? 4000,
   note: extra.note ?? 'preset: press Test before use',
@@ -37,9 +37,12 @@ export const PRESETS = Object.freeze([
   custom('bayt', 'Bayt', 'world', 'https://www.bayt.com/en/international/jobs/{query}-jobs/'),
 
   // Morocco.
-  custom('rekrute', 'Rekrute', 'morocco', 'https://www.rekrute.com/offres.html?s=1&p=1&o=1&query={query}'),
+  // Selectors below come from v1's adapters (verified there 2026-10-22); press Test, layouts change.
+  custom('rekrute', 'Rekrute', 'morocco', 'https://www.rekrute.com/offres.html?s=1&p=1&o=1&query={query}',
+    { mode: 'browser', selectors: { item: '.post-id', title: 'a.titreJob', link: 'a.titreJob' } }),
   custom('emploima', 'Emploi.ma', 'morocco', 'https://www.emploi.ma/recherche-jobs-maroc/{query}', { mode: 'browser' }),
-  custom('marocannonces', 'MarocAnnonces (emploi)', 'morocco', 'https://www.marocannonces.com/categorie/309/Emploi.html?kw={query}'),
+  custom('marocannonces', 'MarocAnnonces (emploi)', 'morocco', 'https://www.marocannonces.com/maroc/offres-emploi-b309.html?kw={query}',
+    { mode: 'browser', selectors: { item: 'ul.cars-list > li', link: 'a[href*="/annonce/"]' } }),
   custom('dreamjob', 'Dreamjob.ma', 'morocco', 'https://www.dreamjob.ma/?s={query}', { mode: 'browser' }),
   custom('alwadifa', 'Alwadifa Maroc', 'morocco', 'https://alwadifa-maroc.com/?s={query}'),
   custom('indeed-ma', 'Indeed Maroc', 'morocco', 'https://ma.indeed.com/jobs?q={query}&l={location}',

@@ -48,6 +48,14 @@ function validDay(iso) {
 }
 
 // Insert a new job or merge a posting into an existing one. Returns { job, created }.
+import { getSetting } from './settings.js';
+import { blockedBy } from './scoring.js';
+function scoreFor(db, facts, job, weights) {
+  const scored = scoreJob(facts, job, weights);
+  const why = blockedBy(getSetting(db, 'blacklist'), job);
+  return why ? { score: 0, parts: [...scored.parts, { part: 'blacklist', points: 0, max: 0, why }] } : scored;
+}
+
 export function upsertPosting(db, siteId, raw, { facts, weights }) {
   const p = normalizePosting(raw);
   if (!p.title) return null;
@@ -72,7 +80,7 @@ export function upsertPosting(db, siteId, raw, { facts, weights }) {
         deadline: prev.deadline || p.deadline,
         language: prev.language || p.language,
       };
-      const scored = scoreJob(facts, { ...prev, ...merged }, weights);
+      const scored = scoreFor(db, facts, { ...prev, ...merged }, weights);
       db.prepare(`UPDATE jobs SET description = ?, skills = ?, salary = ?, contract = ?, remote = ?, apply_url = ?,
         apply_email = ?, deadline = ?, language = ?, score = ?, score_parts = ?, updated_at = ? WHERE id = ?`)
         .run(merged.description, JSON.stringify(merged.skills), merged.salary, merged.contract, merged.remote,
@@ -80,7 +88,7 @@ export function upsertPosting(db, siteId, raw, { facts, weights }) {
     } else {
       id = randomUUID();
       created = true;
-      const scored = scoreJob(facts, p, weights);
+      const scored = scoreFor(db, facts, p, weights);
       db.prepare(`INSERT INTO jobs (id, dedupe_key, title, company, location, kind, contract, salary, remote, skills,
         description, apply_url, apply_email, deadline, language, score, score_parts, state, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?)`)
@@ -103,7 +111,7 @@ export function enrichJob(db, id, fields, { facts, weights }) {
   // A company or place the listing lacked (an imported link) may be filled in; one already known is never replaced.
   const p = normalizePosting({ ...job, ...fields, company: job.company || fields.company, location: job.location || fields.location, url: job.applyUrl, applyEmail: fields.applyEmail ?? job.applyEmail });
   const next = { ...job, ...p, skills: [...new Set([...job.skills, ...p.skills])] };
-  const scored = scoreJob(facts, next, weights);
+  const scored = scoreFor(db, facts, next, weights);
   db.prepare(`UPDATE jobs SET company = ?, location = ?, description = ?, skills = ?, salary = ?, contract = ?, remote = ?, apply_email = ?,
     deadline = ?, language = ?, kind = ?, score = ?, score_parts = ?, enriched = 1, updated_at = ? WHERE id = ?`)
     .run(next.company, next.location, next.description, JSON.stringify(next.skills), next.salary, next.contract, next.remote, next.applyEmail,
@@ -167,7 +175,7 @@ export function rescoreAll(db, { facts, weights }) {
   const update = db.prepare('UPDATE jobs SET score = ?, score_parts = ? WHERE id = ?');
   transaction(db, () => {
     for (const row of db.prepare('SELECT * FROM jobs').all()) {
-      const scored = scoreJob(facts, rowToJob(row), weights);
+      const scored = scoreFor(db, facts, rowToJob(row), weights);
       update.run(scored.score, JSON.stringify(scored.parts), row.id);
     }
   });

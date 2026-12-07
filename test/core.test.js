@@ -211,3 +211,51 @@ test('listings: the search page itself, links not on the page and repeats are dr
   ], { text, url });
   assert.deepEqual(kept.map((l) => l.title), ['Stage SOC', 'Pentest intern']);
 });
+
+test('seniority: level read from the title or the years asked; scored against yours', async () => {
+  const { levelOf, scoreJob } = await import('../server/scoring.js');
+  assert.equal(levelOf({ title: 'Senior Node.js Developer' }), 'senior');
+  assert.equal(levelOf({ title: 'Stagiaire développeur PFE' }), 'intern');
+  assert.equal(levelOf({ title: 'Développeur', description: '3 ans d\'expérience minimum' }), 'mid');
+  assert.equal(levelOf({ title: 'Développeur', description: 'Join us' }), '');
+  const job = { title: 'Senior Node.js Developer', description: '', skills: [], location: '', remote: '' };
+  const part = (facts) => scoreJob({ skills: [], targetTitles: [], ...facts }, job).parts.find((p) => p.part === 'seniority');
+  assert.equal(part({ seniority: 'senior' }).points, 10);
+  assert.equal(part({ seniority: 'mid' }).points, 5);
+  assert.equal(part({ seniority: 'intern' }).points, 0);
+  assert.equal(part({}).points, 5, 'no level in your profile is neutral');
+});
+
+test('blacklist zeroes a posting and says why; skill gap splits listed skills; calendar export lists follow-ups and deadlines', async () => {
+  const { blockedBy, skillGap } = await import('../server/scoring.js');
+  const { buildIcs } = await import('../server/calendar.js');
+  const bl = { companies: ['Fermé SA'], keywords: ['crypto'] };
+  assert.match(blockedBy(bl, { company: 'Fermé SA', title: 'Dev', description: '' }), /company/);
+  assert.match(blockedBy(bl, { company: 'X', title: 'Dev', description: 'a crypto exchange' }), /keyword/);
+  assert.equal(blockedBy(bl, { company: 'Atlas', title: 'Dev', description: 'web' }), '');
+  assert.deepEqual(skillGap({ skills: [{ name: 'js', level: 3 }] }, { skills: ['JavaScript', 'Rust'] }), { have: ['JavaScript'], missing: ['Rust'] });
+  const ics = buildIcs([{ id: 'a', title: 'Dev, Node', company: 'Atlas', state: 'applied', followUpAt: '2026-12-20T09:00:00Z' }, { id: 'b', title: 'Ops', company: '', state: 'new', deadline: '2026-12-31' }, { id: 'c', title: 'Old', state: 'rejected', deadline: '2026-12-01' }], { now: new Date('2026-12-07T10:00:00Z') });
+  assert.match(ics, /DTSTART;VALUE=DATE:20261220/); assert.match(ics, /DTEND;VALUE=DATE:20270101/); assert.match(ics, /Dev\\, Node/);
+  assert.equal((ics.match(/BEGIN:VEVENT/g) ?? []).length, 2);
+});
+
+test('funnel counts stages by site and by CV template; AI fit reads a model answer and rejects junk', async () => {
+  const { funnel } = await import('../server/stats.js');
+  const { semanticFit } = await import('../server/agents/fit.js');
+  const db = openDb(':memory:');
+  const t0 = new Date().toISOString();
+  const job = (id, state) => db.prepare("INSERT INTO jobs (id, dedupe_key, title, state, created_at, updated_at) VALUES (?, ?, 'T', ?, ?, ?)").run(id, id, state, t0, t0);
+  const source = (id, site) => db.prepare('INSERT INTO job_sources (job_id, site_id, url, seen_at) VALUES (?, ?, ?, ?)').run(id, site, `https://x/${id}`, t0);
+  const app = (id, tpl) => db.prepare("INSERT INTO applications (id, job_id, status, template_id, created_at, updated_at) VALUES (?, ?, 'sent', ?, ?, ?)").run(`a${id}`, id, tpl, t0, t0);
+  job('1', 'applied'); job('2', 'interview'); job('3', 'new'); job('4', 'rejected');
+  ['1', '2', '3', '4'].forEach((id) => source(id, id === '1' || id === '3' ? 'rekrute' : 'remotive'));
+  app('1', 'cv-a'); app('2', 'cv-b'); app('4', 'cv-a');
+  const f = funnel(db);
+  assert.deepEqual([f.total.applied, f.total.replied, f.total.interview], [3, 1, 1]);
+  assert.equal(f.bySite.find((x) => x.key === 'remotive').interview, 1);
+  assert.equal(f.byTemplate.find((x) => x.key === 'cv-a').applied, 2);
+  const facts = { contact: { name: 'A' }, skills: [] };
+  const ok = await semanticFit({ chatJson: async () => ({ data: { fit: 140, strengths: ['a<b>', 'c', 'd', 'e'], gaps: [], verdict: 'v' } }) }, { facts, job: { title: 'T' } });
+  assert.equal(ok.fit, 100); assert.equal(ok.strengths.length, 3); assert.ok(!ok.strengths[0].includes('<'));
+  assert.equal((await semanticFit({ chatJson: async () => ({ data: { fit: 'lots' } }) }, { facts, job: { title: 'T' } })).error, 'ai_bad_answer');
+});

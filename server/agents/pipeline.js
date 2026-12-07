@@ -172,7 +172,7 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
     const letterPath = path.join(outDir, `${id}-letter.pdf`);
     writeFileSync(resumePath, await render(resumeTpl, data));
     writeFileSync(letterPath, await render(letterTpl, data));
-    setApp(id, { pdf_path: resumePath });
+    setApp(id, { pdf_path: resumePath, template_id: resumeTpl.id });
     return { resumePath, letterPath };
   }
 

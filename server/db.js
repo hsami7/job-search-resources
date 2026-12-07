@@ -181,6 +181,8 @@ const MIGRATIONS = [
      class TEXT NOT NULL DEFAULT 'other'
    );
    CREATE INDEX mail_messages_app ON mail_messages(application_id);`,
+  // 4: which CV template an application used, for the funnel by CV variant.
+  `ALTER TABLE applications ADD COLUMN template_id TEXT;`,
 ];
 
 export function openDb(file) {

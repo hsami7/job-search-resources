@@ -95,3 +95,12 @@ test('coach: a follow-up that invents an employer is sent back once; prep answer
   const sheet = await prepSheet(c2.ai, { facts: getFacts(c2.db).facts, job: j2 });
   assert.equal(sheet.questions.length, 2); assert.ok(sheet.warnings.some((w) => /Google/.test(w.issue)));
 });
+
+test('challenge: captcha, Cloudflare, OTP and account-lock pages are recognised; a normal job page is not', async () => {
+  const { classifyChallenge } = await import('../server/challenge.js');
+  assert.equal(classifyChallenge({ url: 'https://x.example/jobs', title: 'Just a moment...', signals: ['cloudflare-block'] }).type, 'cloudflare');
+  assert.equal(classifyChallenge({ url: 'https://x.example/login', title: 'Sign in', signals: ['captcha-widget'] }).type, 'captcha');
+  assert.equal(classifyChallenge({ url: 'https://x.example/', title: 'Login', text: 'We sent a code to your phone' }).type, 'otp');
+  assert.equal(classifyChallenge({ url: 'https://x.example/checkpoint/lg', title: 'x' }).challenge, true);
+  assert.equal(classifyChallenge({ url: 'https://x.example/jobs/42', title: 'Node.js Developer', text: 'Join our team. Apply now.' }).challenge, false);
+});

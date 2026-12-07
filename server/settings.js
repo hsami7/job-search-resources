@@ -16,6 +16,10 @@ export const DEFAULTS = Object.freeze({
   },
   letter: { language: 'auto', tone: 'formal' },
   templates: { resume: 'default-resume-html', letter: 'default-letter-html' },
+  // Push a note for every new posting scoring at least this much (0 = off).
+  alerts: { minScore: 0 },
+  // Companies and keywords you never want: such postings score 0 and are never written automatically.
+  blacklist: { companies: [], keywords: [] },
   weights: { skills: 45, title: 25, location: 15, contract: 10, salary: 5 },
   // provider: 'smtp' (below) or 'composio' (Gmail through the composio CLI; also reads replies).
   mail: { provider: 'smtp', syncMinutes: 15, lastSync: '' },

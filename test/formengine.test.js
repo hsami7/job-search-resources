@@ -65,3 +65,46 @@ test('ATS links: Lever and Ashby open the form page; Workday, LinkedIn and Indee
   for (const u of ['https://acme.wd3.myworkdayjobs.com/en-US/x/job/y', 'https://www.linkedin.com/jobs/view/1', 'https://ma.indeed.com/viewjob?jk=1']) assert.ok(MANUAL_ONLY.has(atsOf(u)), u);
   assert.equal(atsOf('https://example.com/job'), '');
 });
+
+test('form engine: a lone "Name" field is filled, facts without a saved-answers block do not crash, and an embedded Greenhouse form is opened', async (t) => {
+  const exe = browserPath();
+  if (!exe) return t.skip('no Chrome/Chromium on this machine');
+  const embed = '<form><label for="n">Name</label><input id="n" name="_systemfield_name"><label for="e">Email</label><input id="e" name="email" type="email"><label for="w">Work permit?</label><input id="w" name="permit"></form>';
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(req.url.startsWith('/embed/job_app') ? `<html><body>${embed}</body></html>` : `<html><body><h1>Careers</h1><iframe src="/embed/job_app?for=x"></iframe></body></html>`);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const browser = await chromium.launch({ executablePath: exe, headless: true, args: ['--no-sandbox'] });
+  t.after(async () => { await browser.close(); server.close(); });
+  const page = await browser.newPage();
+  await page.goto(`http://127.0.0.1:${server.address().port}/embed/job_app?for=x`);
+  const facts = { ...FACTS, answers: undefined };
+  const r = await prefillForm(page, { facts, draft: GOOD_DRAFT, pdfPath: '/dev/null' });
+  assert.equal(await page.locator('#n').inputValue(), FACTS.contact.name, 'a single Name field gets the full name');
+  assert.ok(r.filled >= 2);
+});
+
+test('challenge in a real browser: a captcha widget on a form is left to you, and a Cloudflare-style wall is detected', async (t) => {
+  const exe = browserPath();
+  if (!exe) return t.skip('no Chrome/Chromium on this machine');
+  const { detectChallenge } = await import('../server/challenge.js');
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(req.url === '/wall' ? '<html><head><title>Just a moment...</title></head><body><form id="challenge-form"></form></body></html>'
+      : '<html><body><form><label for="n">Name</label><input id="n"><div class="g-recaptcha" data-sitekey="x"></div></form></body></html>');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const browser = await chromium.launch({ executablePath: exe, headless: true, args: ['--no-sandbox'] });
+  t.after(async () => { await browser.close(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const page = await browser.newPage();
+  await page.goto(`${base}/form`);
+  const r = await prefillForm(page, { facts: FACTS, draft: GOOD_DRAFT, pdfPath: '/dev/null' });
+  assert.ok(r.unknown.some((u) => /CAPTCHA/.test(u)), `captcha listed for you: ${r.unknown}`);
+  await page.goto(`${base}/wall`);
+  const wall = await detectChallenge(page);
+  assert.equal(wall.challenge, true); assert.equal(wall.type, 'cloudflare');
+  await page.goto(`${base}/form`);
+  assert.equal((await detectChallenge(page)).type, 'captcha');
+});
