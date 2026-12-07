@@ -32,3 +32,28 @@ test('import by link: JSON-LD JobPosting is read; plain pages fall back to their
   assert.equal(r.job.company, 'Atlas Digital'); assert.equal(r.job.applyEmail, 'rh@atlasdigital.ma');
   assert.equal((await importPosting(ctx.db, { url: 'ftp://x', facts: {}, weights: {} })).error, 'invalid_url');
 });
+
+test('enrich: a company or city the imported link lacked is filled in from the posting, a known one is kept', async () => {
+  const { enrichJob, upsertPosting } = await import('../server/jobs.js');
+  const ctx = setup();
+  const { job } = upsertPosting(ctx.db, 'import', { title: 'Stage PFE', url: 'https://x.example/j/2', description: 'x' }, { facts: getFacts(ctx.db).facts, weights: {} });
+  const done = enrichJob(ctx.db, job.id, { description: 'long text', company: 'Casablanca Tech Labs', location: 'Casablanca' }, { facts: getFacts(ctx.db).facts, weights: {} });
+  assert.equal(done.company, 'Casablanca Tech Labs'); assert.equal(done.location, 'Casablanca');
+  const again = enrichJob(ctx.db, job.id, { company: 'Someone Else' }, { facts: getFacts(ctx.db).facts, weights: {} });
+  assert.equal(again.company, 'Casablanca Tech Labs');
+});
+
+test('HTTP: a stored resume with no readable text gets its own message, not "upload a resume"', async () => {
+  const { createServer } = await import('node:http');
+  const path = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const { createApp } = await import('../server/app.js');
+  const ctx = setup();
+  ctx.db.prepare("INSERT INTO resumes (sha256, filename, bytes, content_type, path, text, stored_at) VALUES ('a', 'scan.pdf', 5, 'application/pdf', '/x', '', ?)").run(new Date().toISOString());
+  const server = createServer(createApp({ ...ctx, webDir: path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web'), artifactsDir: ctx.outDir, access: null, log: () => {} }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/facts/parse`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    assert.equal(res.status, 422); assert.equal((await res.json()).error, 'resume_has_no_text');
+  } finally { await new Promise((r) => server.close(r)); }
+});

@@ -59,8 +59,9 @@ export function createApp(ctx) {
   });
   route('POST', /^\/api\/facts\/parse$/, async (req) => {
     const body = await readJson(req);
-    const text = String(body.text ?? '').trim() || latestResume(db)?.text || '';
-    if (!text) return [422, { error: 'no_resume_text', message: 'Upload a resume or paste its text first.' }];
+    const stored = latestResume(db);
+    const text = String(body.text ?? '').trim() || stored?.text || '';
+    if (!text) return stored ? [422, { error: 'resume_has_no_text' }] : [422, { error: 'no_resume_text', message: 'Upload a resume or paste its text first.' }];
     return [200, { facts: await parseResume(ai, text) }];
   });
   route('POST', /^\/api\/resume$/, async (req) => {

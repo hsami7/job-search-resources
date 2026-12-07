@@ -420,7 +420,7 @@ async function profile() {
     const file = e.target.files[0];
     if (!file) return;
     const r = await api('/api/resume', { method: 'POST', raw: file, headers: { 'x-filename': encodeURIComponent(file.name), 'content-type': 'application/octet-stream' } });
-    toast(r.ok ? `${r.body.resume.filename} · ${r.body.resume.chars} chars` : errorText(r));
+    toast(!r.ok ? errorText(r) : r.body.resume.chars ? `${r.body.resume.filename} · ${r.body.resume.chars} chars` : t('resumeNoText'));
   } });
   const pasted = h('textarea', { placeholder: t('pasteResume'), rows: 4 });
   const aiReady = (await api('/api/state')).body?.ai?.scout;

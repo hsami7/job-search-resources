@@ -100,12 +100,13 @@ export function upsertPosting(db, siteId, raw, { facts, weights }) {
 export function enrichJob(db, id, fields, { facts, weights }) {
   const job = getJob(db, id);
   if (!job) return null;
-  const p = normalizePosting({ ...job, ...fields, url: job.applyUrl, applyEmail: fields.applyEmail ?? job.applyEmail });
+  // A company or place the listing lacked (an imported link) may be filled in; one already known is never replaced.
+  const p = normalizePosting({ ...job, ...fields, company: job.company || fields.company, location: job.location || fields.location, url: job.applyUrl, applyEmail: fields.applyEmail ?? job.applyEmail });
   const next = { ...job, ...p, skills: [...new Set([...job.skills, ...p.skills])] };
   const scored = scoreJob(facts, next, weights);
-  db.prepare(`UPDATE jobs SET description = ?, skills = ?, salary = ?, contract = ?, remote = ?, apply_email = ?,
+  db.prepare(`UPDATE jobs SET company = ?, location = ?, description = ?, skills = ?, salary = ?, contract = ?, remote = ?, apply_email = ?,
     deadline = ?, language = ?, kind = ?, score = ?, score_parts = ?, enriched = 1, updated_at = ? WHERE id = ?`)
-    .run(next.description, JSON.stringify(next.skills), next.salary, next.contract, next.remote, next.applyEmail,
+    .run(next.company, next.location, next.description, JSON.stringify(next.skills), next.salary, next.contract, next.remote, next.applyEmail,
       next.deadline, next.language, next.kind, scored.score, JSON.stringify(scored.parts), now(), id);
   return getJob(db, id);
 }

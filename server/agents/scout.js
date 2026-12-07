@@ -95,7 +95,7 @@ export async function enrich(db, deps, jobId) {
   }
   const { data } = await deps.ai.chatJson('scout', {
     system: `You extract structured data from one job or internship posting. ${UNTRUSTED_RULE}
-Return only JSON: {"description":"the full posting text, cleaned, max 6000 characters","skills":["required or preferred skills"],"contract":"","salary":"","remote":"","kind":"job|internship","language":"en|fr","applyEmail":"email address to send the application to, if the posting says so, else empty","deadline":"YYYY-MM-DD only if the posting states a closing date, else empty"}`,
+Return only JSON: {"description":"the full posting text, cleaned, max 6000 characters","skills":["required or preferred skills"],"contract":"","salary":"","remote":"","kind":"job|internship","language":"en|fr","applyEmail":"email address to send the application to, if the posting says so, else empty","deadline":"YYYY-MM-DD only if the posting states a closing date, else empty","company":"the hiring company, only if the posting names it, else empty","location":"city, only if stated, else empty"}`,
     user: `Title: ${job.title}\nCompany: ${job.company}\n${untrusted('posting', text.slice(0, 30_000))}`,
     maxTokens: 3000,
   });
@@ -111,6 +111,8 @@ Return only JSON: {"description":"the full posting text, cleaned, max 6000 chara
     // The address the site itself gave wins over one the AI read from the text.
     applyEmail: job.applyEmail || data?.applyEmail || '',
     deadline: data?.deadline || job.deadline,
+    company: typeof data?.company === 'string' ? data.company.slice(0, 200) : '',
+    location: typeof data?.location === 'string' ? data.location.slice(0, 200) : '',
   }, { facts, weights: getSetting(db, 'weights') });
 }
 
