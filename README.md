@@ -17,7 +17,7 @@ The full spec is in [SPEC.md](SPEC.md); the site list and how each one is read i
 ```bash
 npm install
 npm start            # http://127.0.0.1:4320
-npm test             # 87 tests, offline (fake AI vendor, fake mail, fake PDF, fake browser tab, RFC push vectors)
+npm test             # 97 tests, offline (fake AI vendor, fake mail, fake PDF, fake browser tab, RFC push vectors)
 ```
 
 Needs Node 24+ (built-in `node:sqlite`; `.node-version` pins 26.12.0) and Chrome, Chromium or Brave
@@ -102,3 +102,11 @@ server/
 web/                 PWA: index.html, app.js, i18n.js (English, French), sw.js, manifest
 test/                node:test suites
 ```
+
+## Also in this version
+
+- **Resume reading:** PDF (two columns, accents, Arabic names in reading order) and DOCX. A scanned PDF is read with OCR when `tesseract` + `pdftoppm` are installed, or when `JOBPILOT_OCR` names a program that prints a PDF's text.
+- **Forms:** follows a posting's Apply link, opens Lever/Ashby form pages directly, fills text fields, drop-downs and yes/no radio groups from your facts. It never ticks consent boxes. What you type into the fields it left to you is saved under Profile → Saved answers when you press "I submitted it", and filled next time.
+- **By design not automated:** Workday (needs your account), LinkedIn and Indeed (their terms forbid automation). Those pages are opened for you.
+- **Closed postings** are flagged before any AI money is spent and again before sending.
+- **After applying:** follow-up and thank-you drafts and an interview prep sheet (job page), both checked against your facts.
