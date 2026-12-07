@@ -1,8 +1,8 @@
 // Service worker: the app shell is cached so the installed app opens offline;
 // API reads are network-first with the last good answer as the offline fallback.
 // Writes are never cached or replayed.
-const VERSION = 'jobpilot-v2-7';
-const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/i18n.js', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
+const VERSION = 'jobpilot-v2-23';
+const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/i18n.js', '/countries.js', '/studio.js', '/coach.js', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));

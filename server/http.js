@@ -64,13 +64,18 @@ export function serveStatic(res, root, urlPath) {
   createReadStream(full).pipe(res);
 }
 
+// Accented and Arabic names need the filename* form; the plain one is the fallback without accents.
+export function disposition(kind, filename) {
+  const plain = String(filename).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]|["\\]/g, '_');
+  return `${kind}; filename="${plain}"; filename*=UTF-8''${encodeURIComponent(filename).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`;
+}
+
 export function sendFile(res, file, { filename, contentType, inline = true }) {
   let stat;
   try { stat = statSync(file); } catch { return sendJson(res, 404, { error: 'not_found' }); }
-  const name = String(filename ?? 'file').replace(/["\\\r\n]/g, '_');
   res.writeHead(200, {
     'content-type': contentType, 'content-length': stat.size, 'x-content-type-options': 'nosniff', 'cache-control': 'private, no-store',
-    'content-disposition': `${inline ? 'inline' : 'attachment'}; filename="${name}"`,
+    'content-disposition': disposition(inline ? 'inline' : 'attachment', filename ?? 'file'),
   });
   createReadStream(file).pipe(res);
 }

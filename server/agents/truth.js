@@ -2,6 +2,7 @@
 // rephrase, choose and order your facts; it may not add employers, titles,
 // dates, schools, degrees, skills, project tech, certificates, languages,
 // links, email addresses or numbers that are not in your facts.
+import { foreignLinks } from '../guard.js';
 import { knownSkills } from '../facts.js';
 import { canonicalSkill } from '../scoring.js';
 
@@ -22,6 +23,7 @@ export function truthProblems(facts, draft, job = null) {
   const problems = [];
   const add = (issue, fix) => problems.push({ area: 'truth', issue, fix });
   const resume = draft?.resume ?? {};
+  for (const link of foreignLinks(facts, JSON.stringify([resume, draft?.letter ?? {}]).replace(/\\[nrt]/g, ' '))) add(`"${link}" is not one of your links or addresses.`, 'Remove it.');
 
   // Experience: the same company can hold several roles, so match company + title.
   for (const e of resume.experience ?? []) {

@@ -84,7 +84,19 @@ const LETTER_HTML = `<!doctype html><html lang="{{lang}}"><head><meta charset="u
 </head><body><div class="from"><b>{{contact.name}}</b><br>{{contact.email}}{{#contact.phone}} · {{contact.phone}}{{/contact.phone}}</div>
 <div>{{date}}</div><div class="subject">{{letter.subject}}</div>{{#paragraphs}}<p>{{.}}</p>{{/paragraphs}}</body></html>`;
 
+// The library: one layout, different type and colour. All are one column with real text, which is what an ATS reads reliably.
+const styled = (id, name, css) => ({ id, name, kind: 'resume', format: 'html', body: RESUME_HTML.replace('</style>', `${css}\n</style>`) });
+const LIBRARY = [
+  styled('classic-resume-html', 'Classic serif', 'body{font-family:Georgia,"Times New Roman",serif}h1{text-align:center}.headline,.contact{text-align:center}h2{border-bottom:1.5px solid #111}'),
+  styled('modern-resume-html', 'Modern blue', 'h1{color:#1d4ed8;font-size:23pt}h2{color:#1d4ed8;border-bottom:2px solid #1d4ed8}'),
+  styled('compact-resume-html', 'Compact (fits more on a page)', 'body{font-size:9.5pt;line-height:1.25}h1{font-size:17pt}h2{margin:9px 0 4px;font-size:10pt}.item{margin-bottom:3px}p{margin:3px 0}'),
+  styled('minimal-resume-html', 'Minimal', 'h1{font-weight:300;font-size:25pt}h2{border:0;color:#666;letter-spacing:.18em;font-weight:500;font-size:9.5pt}'),
+  styled('executive-resume-html', 'Executive', 'body{font-family:Cambria,"Liberation Serif",serif;font-size:11pt}h1{border-top:5px solid #14532d;padding-top:8px;color:#14532d}h2{color:#14532d;border-bottom:1px solid #14532d}'),
+  styled('tech-resume-html', 'Technical', 'h1,h2{font-family:"DejaVu Sans Mono",Consolas,monospace}h1{font-size:18pt}h2{border:0;border-left:4px solid #0f766e;padding-left:7px;color:#0f766e}'),
+];
+
 export const BUILTIN_TEMPLATES = Object.freeze([
+  ...LIBRARY,
   { id: 'default-resume-html', name: 'Default resume (one column, ATS friendly)', kind: 'resume', format: 'html', body: RESUME_HTML },
   { id: 'default-letter-html', name: 'Default cover letter', kind: 'letter', format: 'html', body: LETTER_HTML },
 ]);

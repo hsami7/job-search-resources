@@ -14,6 +14,8 @@ export const PRESETS = Object.freeze([
   { id: 'remotive', name: 'Remotive', region: 'world', kind: 'remotive', note: 'public API, remote jobs' },
   { id: 'arbeitnow', name: 'Arbeitnow', region: 'world', kind: 'arbeitnow', note: 'public API, Europe' },
   { id: 'remoteok', name: 'Remote OK', region: 'world', kind: 'remoteok', note: 'public JSON feed, remote jobs' },
+  { id: 'jobicy', name: 'Jobicy', region: 'world', kind: 'jobicy', note: 'public API, remote jobs worldwide' },
+  { id: 'himalayas', name: 'Himalayas', region: 'world', kind: 'himalayas', note: 'public API, remote jobs worldwide' },
   // Company boards: add company slugs (the part after boards.greenhouse.io/, jobs.lever.co/, jobs.ashbyhq.com/).
   { id: 'greenhouse', name: 'Greenhouse boards', region: 'world', kind: 'greenhouse', config: { companies: [] }, note: 'add company slugs' },
   { id: 'lever', name: 'Lever boards', region: 'world', kind: 'lever', config: { companies: [] }, note: 'add company slugs' },

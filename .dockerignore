@@ -1,0 +1,7 @@
+node_modules
+data
+test
+*.md
+.git
+.DS_Store
+backups/

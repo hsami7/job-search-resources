@@ -103,6 +103,19 @@ web/                 PWA: index.html, app.js, i18n.js (English, French), sw.js, 
 test/                node:test suites
 ```
 
+## Docker
+
+One container with the app, Chromium and OCR (French, English, Arabic). Data and the encryption key live in a named volume.
+
+```
+docker compose up -d --build
+docker compose logs jobpilot | grep "sign in"     # open that link once; the browser keeps the session
+```
+
+The port is published on `127.0.0.1` only. For a phone, use Tailscale: add your tailnet name to `JOBPILOT_ALLOWED_HOSTS` and set `JOBPILOT_PUBLIC_URL` in `docker-compose.yml`. Chromium runs headless without its sandbox inside the container (`JOBPILOT_NO_SANDBOX=1`), so "Take control" is the way to see and drive any page. A fake or local AI vendor on your host needs `JOBPILOT_ALLOW_PRIVATE=1` and `host.docker.internal` in the provider URL. Times follow `TZ` (default `Africa/Casablanca`).
+
+Backup: `scripts/backup.sh` writes `backups/jobpilot-<date>.tar.gz` and keeps 14. Restore: `docker compose stop jobpilot`, then `docker compose run --rm -T --no-deps --entrypoint sh jobpilot -c 'rm -f /data/jobpilot.db-wal /data/jobpilot.db-shm; tar -xzf - -C /data' < backups/<file>`, then `docker compose up -d`. The sign-in link is printed only on the first start; later: `docker compose exec jobpilot cat /data/access-token`.
+
 ## Also in this version
 
 - **Verification walls:** a captcha, Cloudflare check, OTP or account-lock page is detected on searches (handed to Take control) and on application forms (listed as "you solve it"). Patterns are deliberately broad: a false alarm costs one click.

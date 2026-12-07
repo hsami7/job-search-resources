@@ -51,3 +51,39 @@ export async function gmailFetch(run, { query, max = 50 }) {
 }
 
 export const DEFAULT_RUN = runComposio;
+
+// A fresh Gmail authorization link (they expire after a few minutes, so one is made per click).
+export function composioLink({ bin = COMPOSIO_BIN, timeoutMs = 90_000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, ['link', 'gmail', '--no-wait', '--no-browser'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('composio link timed out')); }, timeoutMs);
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('error', (e) => { clearTimeout(timer); reject(new Error(e.code === 'ENOENT' ? 'the composio CLI is not installed' : e.message)); });
+    child.on('close', () => {
+      clearTimeout(timer);
+      try { resolve(linkUrl(out)); } catch (e) { reject(new Error(`${e.message}: ${(err || out).trim().slice(0, 300)}`)); }
+    });
+  });
+}
+
+// Pure: only an https link on composio.dev is ever handed to the browser.
+export function linkUrl(output) {
+  const json = JSON.parse(String(output).slice(String(output).indexOf('{')));
+  const url = new URL(json.redirect_url);
+  if (url.protocol !== 'https:' || !(url.hostname === 'composio.dev' || url.hostname.endsWith('.composio.dev'))) throw new Error('unexpected link address');
+  return url.href;
+}
+
+// Is Gmail connected right now? A read-only profile call answers it.
+export async function gmailStatus(run) {
+  try {
+    const res = await run('GMAIL_GET_PROFILE', {});
+    const data = res.data?.response_data ?? res.data ?? {};
+    return { connected: true, email: String(pick(data, 'emailAddress', 'email_address', 'email') ?? '') };
+  } catch (error) {
+    return { connected: false, detail: String(error?.message ?? error).slice(0, 200) };
+  }
+}

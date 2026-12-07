@@ -55,6 +55,8 @@ const server = createServer(createApp({
 server.on('error', (error) => { log({ level: 'error', msg: 'server failed', error: error.message }); process.exit(1); });
 server.listen(PORT, HOST, () => {
   log({ level: 'info', msg: 'listening', url: `http://${HOST}:${PORT}`, data: DATA, tailnet: access ? [...access.hosts] : [], browserWindow: browser.headed });
+  // In Docker the PC-only sign-in page is out of reach, so the link is printed once to the container log.
+  if (access?.fresh && process.env.JOBPILOT_PRINT_LINK === '1') log({ level: 'info', msg: 'sign in', url: `${access.publicUrl || `http://localhost:${PORT}`}/?token=${access.token}` });
   pipeline.resumeAfterRestart();
 });
 

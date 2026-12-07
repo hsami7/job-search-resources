@@ -7,6 +7,9 @@ import { chromium } from 'playwright-core';
 import { lookup } from 'node:dns/promises';
 import { isPrivateHostLiteral, isPrivateIp } from './sites/web.js';
 
+// Inside a container Chrome cannot make its own sandbox; JOBPILOT_NO_SANDBOX=1 (set by the Docker image) turns it off.
+const containerArgs = () => (process.env.JOBPILOT_NO_SANDBOX === '1' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []);
+
 const CANDIDATES = ['/usr/bin/brave-browser', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'];
 
@@ -39,7 +42,7 @@ export function createBrowser({ profileDir, headed = wantsWindow() }) {
       executablePath,
       headless: !headed,
       viewport: { width: 1280, height: 900 },
-      args: ['--no-first-run', '--no-default-browser-check'],
+      args: ['--no-first-run', '--no-default-browser-check', ...containerArgs()],
     }).then(async (ctx) => {
       // Pages opened from job postings may not reach this machine, the LAN or the tailnet.
       await ctx.route('**/*', async (route) => ((await blockedInBrowser(route.request().url())) ? route.abort('blockedbyclient') : route.continue()));
@@ -119,7 +122,7 @@ function sameSite(a, b) {
 export async function htmlToPdf(html, { format = 'A4' } = {}) {
   const executablePath = browserPath();
   if (!executablePath) throw new Error('no Chrome, Chromium or Brave found for PDF output; set JOBPILOT_BROWSER');
-  const browser = await chromium.launch({ executablePath, headless: true });
+  const browser = await chromium.launch({ executablePath, headless: true, args: containerArgs() });
   try {
     const page = await browser.newPage({ javaScriptEnabled: false, offline: true });
     // The template is ours and the content is escaped; still, no network.

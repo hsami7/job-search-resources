@@ -1,11 +1,18 @@
 // jobPilot web app: hash router, one function per screen, DOM built with h().
 // No innerHTML anywhere: every value from the server or the web goes in as text.
 import { t, setLanguage, getLanguage } from './i18n.js';
+import { CODES, countryName } from './countries.js';
+import { studio } from './studio.js';
+import { coach } from './coach.js';
 
 const $ = (id) => document.getElementById(id);
 const view = $('view');
 let state = { inbox: 0, applications: {}, ai: {}, factsReviewed: false };
 let settingsCache = null;
+
+// What you typed last time, kept in this browser (signing out clears it).
+const recall = (key, fallback) => { try { return JSON.parse(localStorage.getItem(`jp.${key}`)) ?? fallback; } catch { return fallback; } };
+const keep = (key, value) => { try { localStorage.setItem(`jp.${key}`, JSON.stringify(value)); } catch { /* storage blocked: nothing is remembered */ } };
 
 // --- helpers ------------------------------------------------------------------
 function h(tag, attrs = {}, ...children) {
@@ -49,7 +56,7 @@ function toast(message) {
   node.textContent = message;
   node.classList.add('show');
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => node.classList.remove('show'), 2600);
+  toast.timer = setTimeout(() => node.classList.remove('show'), Math.min(8000, 2600 + String(message).length * 40)); // long errors stay readable
 }
 
 const errorText = (res) => {
@@ -63,29 +70,52 @@ const textInput = (value, attrs = {}) => h('input', { value: value ?? '', ...att
 const check = (labelKey, checked, onchange) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked, onchange }), t(labelKey));
 const select = (value, options, attrs = {}) => h('select', attrs, options.map(([v, label]) => h('option', { value: v, selected: v === value ? true : undefined, text: label })));
 const scoreClass = (score) => (score >= 70 ? 'score high' : score < 40 ? 'score low' : 'score');
-const when = (iso) => (iso ? new Date(iso).toLocaleString(getLanguage() === 'fr' ? 'fr-FR' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '');
+const when = (iso) => (iso ? new Date(iso).toLocaleString({ fr: 'fr-FR', ar: 'ar-MA' }[getLanguage()] ?? 'en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '');
 const statusPill = (status) => h('span', { class: `pill ${{ queued: 'accent', sent: 'good', needs_you: 'warn', paused: 'warn', failed: 'bad', form_open: 'warn' }[status] ?? ''}`, text: t(`st_${status}`) });
 
 function render(...nodes) {
   view.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
   view.focus({ preventScroll: true });
+  const title = view.querySelector('h1')?.textContent;
+  document.title = title ? `${title} · jobPilot` : 'jobPilot';
 }
 
 // --- navigation ---------------------------------------------------------------
+// 24x24 stroke paths, drawn in the current text colour.
+const ICONS = {
+  home: 'M3 11l9-8 9 8M5 10v10h14V10', search: 'M11 4a7 7 0 100 14 7 7 0 000-14zm5 12l5 5',
+  jobs: 'M4 8h16v11H4zM9 8V5h6v3M4 13h16', queue: 'M21 4L3 11l7 3 3 7zM10 14l5-5',
+  inbox: 'M4 13l3-8h10l3 8v6H4zM4 13h5l1 2h4l1-2h5', stats: 'M5 20v-8M12 20V5M19 20v-5',
+  coach: 'M4 5h16v11H9l-5 4zM8 9h8M8 12h5',
+  studio: 'M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5',
+  profile: 'M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c1-4 4-6 8-6s7 2 8 6', sites: 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
+  accounts: 'M8 11a4 4 0 100 8 4 4 0 000-8zm3 1l9-9m-3 3l3 3', ai: 'M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z',
+  settings: 'M4 7h10m4 0h2M4 17h2m4 0h10M16 5v4M8 15v4', more: 'M5 12h.01M12 12h.01M19 12h.01',
+};
+function icon(name) {
+  const make = (tag, attrs) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
+  const svg = make('svg', { class: 'icon', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' });
+  svg.append(make('path', { d: ICONS[name] }));
+  return svg;
+}
 const NAV = [
-  ['home', '⌂'], ['search', '⌕', 'desktop-only'], ['jobs', '☰'], ['queue', '✉'], ['inbox', '!'], ['stats', '▤', 'desktop-only'],
-  ['profile', '☺', 'desktop-only'], ['sites', '◎', 'desktop-only'], ['accounts', '⚿', 'desktop-only'], ['ai', '✦', 'desktop-only'], ['settings', '⚙', 'desktop-only'], ['more', '…', 'mobile-only'],
+  ['home'], ['search', 'desktop-only'], ['jobs'], ['queue'], ['inbox'], ['stats', 'desktop-only'],
+  ['studio', 'desktop-only'], ['coach', 'desktop-only'], ['profile', 'desktop-only'], ['sites', 'desktop-only'], ['accounts', 'desktop-only'], ['ai', 'desktop-only'], ['settings', 'desktop-only'], ['more', 'mobile-only'],
 ];
+// Everything the phone bar has no room for; the More screen lists exactly these.
+const IN_MORE = NAV.filter(([, cls]) => cls === 'desktop-only').map(([key]) => key);
+const navLabel = (key) => (t(`nav_${key}`) === `nav_${key}` ? t(key) : t(`nav_${key}`));
 
 function renderNav(active) {
-  $('nav').replaceChildren(...NAV.map(([key, icon, cls]) => {
+  $('nav').replaceChildren(...NAV.map(([key, cls]) => {
     const count = key === 'inbox' ? state.inbox : key === 'queue' ? (state.applications.queued ?? 0) + (state.applications.needs_you ?? 0) : 0;
-    return h('a', { href: `#/${key}`, class: cls, 'aria-current': active === key ? 'page' : undefined },
-      h('span', {}, h('span', { 'aria-hidden': 'true', text: `${icon} ` }), t(`nav_${key}`) === `nav_${key}` ? t(key) : t(`nav_${key}`)), count ? h('span', { class: 'badge', text: count }) : null);
+    const current = active === key || (key === 'more' && IN_MORE.includes(active));
+    return h('a', { href: `#/${key}`, class: cls, 'aria-current': current ? 'page' : undefined },
+      h('span', { class: 'nav-label' }, icon(key), navLabel(key)), count ? h('span', { class: 'badge', text: count }) : null);
   }));
 }
 
-const SCREENS = { stats, clip, home, search, jobs, job: jobDetail, queue, app: applicationDetail, inbox, profile, sites, accounts, ai, settings, more, control };
+const SCREENS = { coach: () => coach({ h, t, api, render, toast, errorText }), studio: () => studio({ h, t, api, render, toast, errorText }), stats, clip, home, search, jobs, job: jobDetail, queue, app: applicationDetail, inbox, profile, sites, accounts, ai, settings, more, control };
 
 // Screens with unsaved edits register here; leaving asks first.
 let unsaved = null;
@@ -105,6 +135,7 @@ async function route() {
   stopControl();
   renderNav(navKey);
   render(h('p', { class: 'muted', text: t('loading') }));
+  window.scrollTo(0, 0);
   await screen(id ? decodeURIComponent(id) : undefined);
 }
 
@@ -132,19 +163,19 @@ async function home() {
   const followRes = s.followUpsDue ? await api('/api/followups') : null;
   const followUps = followRes?.ok ? followRes.body.jobs : [];
   const waiting = (s.applications?.queued ?? 0) + (s.applications?.needs_you ?? 0) + (s.applications?.form_open ?? 0);
-  const quick = textInput('', { placeholder: t('query'), 'aria-label': t('query'), enterkeyhint: 'search' });
+  const quick = textInput(recall('search', {}).q, { placeholder: t('query'), 'aria-label': t('query'), enterkeyhint: 'search' });
   const quickForm = h('form', { class: 'panel row', role: 'search', onsubmit: async (e) => {
     e.preventDefault();
     if (!quick.value.trim()) return;
-    const r = await api('/api/search', { method: 'POST', body: { query: quick.value, kind: 'any' } });
+    const r = await api('/api/search', { method: 'POST', body: { query: quick.value, countries: recall('search', {}).cc ?? [], kind: 'any' } });
     toast(r.ok ? (r.body.status === 'queued' ? t('searchQueued') : t('searchStarted')) : errorText(r));
-    if (r.ok) quick.value = '';
-  } }, h('div', { class: 'grow' }, quick), h('button', { type: 'submit' }, t('start')), h('a', { href: '#/search', class: 'small' }, t('moreOptions')));
+    if (r.ok) keep('search', { ...recall('search', {}), q: quick.value });
+  } }, h('div', { class: 'grow' }, quick), h('button', { type: 'submit' }, t('start')), h('a', { href: '#/search', class: 'small' }, `${t('moreOptions')} · ${countryLabel(recall('search', {}).cc ?? [])}`));
   render(
     h('h1', { text: t('todayTitle') }),
     quickForm,
     controls.length ? h('div', { class: 'panel notice' }, h('h2', { text: t('waitingForYou') }),
-      controls.map((c) => h('div', { class: 'list-row' }, h('span', { text: `${c.title}: ${c.reason}` }), h('a', { href: `#/control/${c.id}` }, h('button', { class: 'small' }, t('takeControl')))))) : null,
+      controls.map((c) => h('div', { class: 'list-row' }, h('span', { text: `${c.title}: ${c.reason}` }), h('a', { href: `#/control/${c.id}`, class: 'button small' }, t('takeControl'))))) : null,
     setup.length ? h('div', { class: 'panel' }, h('h2', { text: t('setupTitle') }), h('ol', {}, setup)) : null,
     (s.warnings ?? []).map((w) => h('div', { class: 'notice small' }, `${t('err_price_missing')} (${t(w.agent)}: ${w.model}) `, h('a', { href: '#/ai', text: t('ai') }))),
     followUps.length ? h('div', { class: 'panel' }, h('h2', { text: `${t('followUps')} (${followUps.length})` }),
@@ -168,21 +199,50 @@ const statCard = (label, value, href) => h(href ? 'a' : 'div', { class: 'panel s
   h('div', { class: 'muted small', text: label }), h('div', { class: 'stat', text: value }));
 
 // --- search -------------------------------------------------------------------
+const countryLabel = (codes) => (codes.length ? codes.map((c) => countryName(c, getLanguage())).join(', ') : t('allWorld'));
+
+// "All the world" or up to 20 countries. Morocco and France first, the rest by name.
+function countryPicker(saved) {
+  const chosen = new Set(saved.filter((c) => CODES.includes(c)));
+  const summary = h('p', { class: 'small muted', role: 'status' });
+  const all = h('input', { type: 'checkbox', checked: !chosen.size });
+  const rest = CODES.filter((c) => c !== 'MA' && c !== 'FR').sort((a, b) => countryName(a, getLanguage()).localeCompare(countryName(b, getLanguage()), getLanguage()));
+  const rows = ['MA', 'FR', ...rest].map((code) => {
+    const box = h('input', { type: 'checkbox', checked: chosen.has(code), onchange: () => {
+      if (box.checked && chosen.size >= 20) { box.checked = false; return; }
+      if (box.checked) chosen.add(code); else chosen.delete(code);
+      update();
+    } });
+    return { box, name: countryName(code, getLanguage()), row: h('label', { class: 'check' }, box, countryName(code, getLanguage())) };
+  });
+  function update() { all.checked = !chosen.size; summary.textContent = countryLabel([...chosen]); }
+  all.addEventListener('change', () => { chosen.clear(); rows.forEach((r) => { r.box.checked = false; }); update(); });
+  const find = textInput('', { type: 'search', placeholder: t('findCountry'), 'aria-label': t('findCountry'),
+    onkeydown: (e) => { if (e.key === 'Enter') e.preventDefault(); },
+    oninput: () => rows.forEach((r) => { r.row.hidden = !r.name.toLocaleLowerCase().includes(find.value.trim().toLocaleLowerCase()); }) });
+  update();
+  return { codes: () => [...chosen], node: h('fieldset', { class: 'countries' }, h('legend', { text: t('countriesLabel') }),
+    h('label', { class: 'check' }, all, t('allWorld')), summary, find, h('div', { class: 'country-list' }, rows.map((r) => r.row))) };
+}
 async function search() {
   const sitesRes = await api('/api/sites');
   const enabled = sitesRes.ok ? sitesRes.body.sites.filter((s) => s.enabled) : [];
-  const q = textInput('', { required: true, placeholder: 'Node.js developer, cybersecurity intern…' });
-  const loc = textInput('', { placeholder: 'Casablanca, Remote…' });
-  const kind = select('any', [['any', t('kindAny')], ['job', t('kindJob')], ['internship', t('kindInternship')]]);
-  const picks = enabled.map((s) => ({ site: s, box: h('input', { type: 'checkbox', checked: true }) }));
+  const last = recall('search', {});
+  const q = textInput(last.q, { required: true, placeholder: 'Node.js developer, cybersecurity intern…' });
+  const loc = textInput(last.loc, { placeholder: 'Casablanca, Remote…' });
+  const kind = select(last.kind ?? 'any', [['any', t('kindAny')], ['job', t('kindJob')], ['internship', t('kindInternship')]]);
+  const where = countryPicker(last.cc ?? []);
+  const picks = enabled.map((s) => ({ site: s, box: h('input', { type: 'checkbox', checked: !last.off?.includes(s.id) }) }));
   const form = h('form', { class: 'panel', onsubmit: async (event) => {
     event.preventDefault();
     const siteIds = picks.filter((p) => p.box.checked).map((p) => p.site.id);
-    const res = await api('/api/search', { method: 'POST', body: { query: q.value, location: loc.value, kind: kind.value, siteIds } });
+    keep('search', { q: q.value, cc: where.codes(), loc: loc.value, kind: kind.value, off: picks.filter((p) => !p.box.checked).map((p) => p.site.id) });
+    const res = await api('/api/search', { method: 'POST', body: { query: q.value, location: loc.value, countries: where.codes(), kind: kind.value, siteIds } });
     toast(res.ok ? (res.body.status === 'queued' ? t('searchQueued') : t('searchStarted')) : errorText(res));
     if (res.ok) setTimeout(search, 1500);
   } },
   h('div', { class: 'fields' }, field('query', q), field('location', loc), field('kind', kind)),
+  where.node,
   h('h3', { text: `${t('enabledSites')} (${enabled.length})` }),
   enabled.length ? h('div', { class: 'row' }, picks.map((p) => h('label', { class: 'check' }, p.box, p.site.name)))
     : h('p', {}, h('a', { href: '#/sites', text: t('setupSites') })),
@@ -203,15 +263,15 @@ async function search() {
 
 // --- jobs ---------------------------------------------------------------------
 const JOB_STATES = ['new', 'saved', 'applied', 'replied', 'interview', 'offer', 'rejected', 'ghosted'];
-const jobFilters = { state: '', kind: '', minScore: '', q: '', sort: 'score' };
+const jobFilters = { state: '', kind: '', minScore: '', q: '', sort: 'score', ...recall('filters', {}) };
 let jobsShown = 100;
-let jobView = 'list';
+let jobView = recall('view', 'list');
 
 async function jobs() {
   const params = new URLSearchParams(Object.entries(jobFilters).filter(([, v]) => v !== ''));
   params.set('limit', String(jobsShown));
   const res = await api(`/api/jobs?${params}`);
-  const onFilter = (key) => (event) => { jobFilters[key] = event.target.value; jobsShown = 100; jobs(); };
+  const onFilter = (key) => (event) => { jobFilters[key] = event.target.value; keep('filters', jobFilters); jobsShown = 100; jobs(); };
   const filters = h('div', { class: 'panel fields' },
     field('state', select(jobFilters.state, [['', t('allStates')], ...JOB_STATES.map((s) => [s, t(`state_${s}`)])], { onchange: onFilter('state') })),
     field('kind', select(jobFilters.kind, [['', t('kindAny')], ['job', t('kindJob')], ['internship', t('kindInternship')]], { onchange: onFilter('kind') })),
@@ -220,7 +280,7 @@ async function jobs() {
     field('sort', select(jobFilters.sort, ['score', 'newest', 'company', 'deadline'].map((k) => [k, t(`sort_${k}`)]), { onchange: onFilter('sort') })));
   render(
     h('div', { class: 'row between' }, h('h1', { text: `${t('jobs')} (${res.body?.total ?? 0})` }), h('div', { class: 'row' },
-      h('button', { class: 'ghost small', onclick: () => { jobView = jobView === 'list' ? 'board' : 'list'; jobs(); } }, jobView === 'list' ? t('boardView') : t('listView')), h('button', { class: 'ghost small', onclick: addJobForm }, t('addJob')))),
+      h('button', { class: 'ghost small', onclick: () => { jobView = jobView === 'list' ? 'board' : 'list'; keep('view', jobView); jobs(); } }, jobView === 'list' ? t('boardView') : t('listView')), h('button', { class: 'ghost small', onclick: addJobForm }, t('addJob')))),
     h('div', { id: 'add-job' }),
     filters,
     res.ok && res.body.jobs.length ? (jobView === 'board' ? board(res.body.jobs) : res.body.jobs.map(jobCard)) : h('p', { class: 'muted', text: t('none') }),
@@ -228,20 +288,27 @@ async function jobs() {
       ? h('button', { class: 'ghost', onclick: () => { jobsShown = Math.min(jobsShown + 100, 500); jobs(); } }, `${t('loadMore')} (${res.body.jobs.length}/${res.body.total})`) : null);
 }
 
-// Kanban: one column per state; drag a card to another column to change its state.
+// Kanban: one column per state. Drag a card, or use its select (keyboard and touch).
 function board(list) {
+  const move = async (id, state) => {
+    const r = await api(`/api/jobs/${id}`, { method: 'PATCH', body: { state } });
+    if (!r.ok) toast(errorText(r));
+    jobs();
+  };
   return h('div', { class: 'board' }, JOB_STATES.map((state) => {
+    const mine = list.filter((j) => j.state === state);
     const col = h('div', { class: 'column', 'data-state': state,
       ondragover: (e) => { e.preventDefault(); col.classList.add('over'); }, ondragleave: () => col.classList.remove('over'),
-      ondrop: async (e) => {
+      ondrop: (e) => {
         e.preventDefault(); col.classList.remove('over');
-        const id = e.dataTransfer.getData('text/plain'); if (!id) return;
-        const r = await api(`/api/jobs/${id}`, { method: 'PATCH', body: { state } });
-        if (!r.ok) toast(errorText(r)); jobs();
+        const id = e.dataTransfer.getData('text/plain');
+        if (id) move(id, state);
       } },
-    h('h3', { text: `${t(`state_${state}`)} (${list.filter((j) => j.state === state).length})` }),
-    list.filter((j) => j.state === state).map((j) => h('div', { class: 'card small', draggable: 'true', ondragstart: (e) => e.dataTransfer.setData('text/plain', j.id) },
-      h('a', { class: 'title', href: `#/job/${j.id}`, text: j.title }), h('div', { class: 'muted', text: j.company || '' }), h('span', { class: scoreClass(j.score), text: j.score }))));
+    h('h3', { text: `${t(`state_${state}`)} (${mine.length})` }),
+    mine.map((j) => h('div', { class: 'card small', draggable: 'true', ondragstart: (e) => e.dataTransfer.setData('text/plain', j.id) },
+      h('a', { class: 'title', href: `#/job/${j.id}`, text: j.title }), h('div', { class: 'muted', text: j.company || '' }),
+      h('div', { class: 'row between' }, h('span', { class: scoreClass(j.score), text: j.score }),
+        select(j.state, JOB_STATES.map((x) => [x, t(`state_${x}`)]), { 'aria-label': `${t('state')}: ${j.title}`, onchange: (e) => move(j.id, e.target.value) })))));
     return col;
   }));
 }
@@ -297,9 +364,9 @@ async function jobDetail(id) {
     h('div', { class: 'panel' },
       h('div', { class: 'row between' }, h('div', { class: 'muted', text: [job.company, job.location, job.contract, job.salary, job.remote].filter(Boolean).join(' · ') }), h('span', { class: scoreClass(job.score), text: job.score })),
       h('div', { class: 'row' },
-        applicationId ? h('a', { href: `#/app/${applicationId}` }, h('button', { class: 'small' }, t('queue')))
+        applicationId ? h('a', { href: `#/app/${applicationId}`, class: 'button small' }, t('queue'))
           : h('button', { class: 'small', onclick: async () => { const r = await api(`/api/jobs/${id}/apply`, { method: 'POST', body: {} }); if (r.ok) location.hash = `#/app/${r.body.application.id}`; else toast(errorText(r)); } }, t('applyWithAgents')),
-        job.applyUrl ? h('a', { href: job.applyUrl, target: '_blank', rel: 'noopener noreferrer' }, h('button', { class: 'ghost small' }, t('openPosting'))) : null,
+        job.applyUrl ? h('a', { href: job.applyUrl, target: '_blank', rel: 'noopener noreferrer', class: 'button ghost small' }, t('openPosting')) : null,
         h('span', { class: 'small muted', text: `${t('applyBy')}: ${job.applyEmail || (job.applyUrl ? new URL(job.applyUrl).host : '—')}` })),
       h('div', { class: 'fields' }, field('state', stateSel)),
       field('notes', notes), h('button', { class: 'ghost small', onclick: async () => { const r = await api(`/api/jobs/${id}`, { method: 'PATCH', body: { notes: notes.value } }); toast(r.ok ? t('saved') : errorText(r)); } }, t('save'))),
@@ -310,8 +377,8 @@ async function jobDetail(id) {
         const r = await api(`/api/jobs/${id}/fit`, { method: 'POST', body: {} });
         e.target.disabled = false;
         if (!r.ok) { toast(errorText(r)); return; }
-        $('ai-fit').replaceChildren(h('p', {}, h('strong', { text: `${r.body.fit}/100 ` }), r.body.verdict),
-          r.body.strengths.length ? h('ul', {}, r.body.strengths.map((x) => h('li', { text: `+ ${x}` }))) : null, r.body.gaps.length ? h('ul', {}, r.body.gaps.map((x) => h('li', { text: `− ${x}` }))) : null);
+        $('ai-fit').replaceChildren(...[h('p', {}, h('strong', { text: `${r.body.fit}/100 ` }), r.body.verdict),
+          r.body.strengths.length ? h('ul', {}, r.body.strengths.map((x) => h('li', { text: `+ ${x}` }))) : null, r.body.gaps.length ? h('ul', {}, r.body.gaps.map((x) => h('li', { text: `− ${x}` }))) : null].filter(Boolean));
       } }, t('askAiFit'))),
     gap && (gap.have.length || gap.missing.length) ? h('div', { class: 'panel' }, h('h2', { text: t('skillGap') }),
       gap.have.length ? h('p', {}, h('strong', { text: `${t('youHave')}: ` }), gap.have.join(', ')) : null,
@@ -322,6 +389,32 @@ async function jobDetail(id) {
     job.sources?.length ? h('div', { class: 'panel' }, h('h2', { text: t('foundOn') }), job.sources.map((s) => h('div', { class: 'small' }, `${s.siteId}: `, h('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer', text: s.url })))) : null,
     h('div', { class: 'panel' }, h('h2', { text: t('description') }), h('pre', { class: 'text', text: job.description || '—' })),
     h('button', { class: 'danger small', onclick: async () => { if (!confirm(t('confirmDelete'))) return; await api(`/api/jobs/${id}`, { method: 'DELETE' }); location.hash = '#/jobs'; } }, t('delete')));
+}
+
+// Gmail through Composio: shows whether it is connected and makes a fresh sign-in link on demand.
+function gmailConnect() {
+  const status = h('p', { class: 'muted', text: t('gmailChecking') });
+  const link = h('p', {});
+  const check = async () => {
+    status.textContent = t('gmailChecking');
+    const r = await api('/api/mail/connection');
+    const on = r.ok && r.body.connected;
+    status.textContent = on ? `${t('gmailOn')}${r.body.email ? `: ${r.body.email}` : ''}` : t('gmailOff');
+    status.className = on ? 'pill good' : 'notice';
+    if (on) link.replaceChildren();
+    return on;
+  };
+  const connect = h('button', { onclick: async () => {
+    connect.disabled = true;
+    const tab = window.open('', '_blank'); // opened now so the browser does not block it
+    const r = await api('/api/mail/connect', { method: 'POST', body: {} });
+    connect.disabled = false;
+    if (!r.ok) { tab?.close(); toast(r.body?.detail || errorText(r)); return; }
+    if (tab) { tab.opener = null; tab.location = r.body.url; }
+    link.replaceChildren(h('a', { href: r.body.url, target: '_blank', rel: 'noopener noreferrer', text: t('gmailOpenLink') }), h('span', { class: 'small muted', text: ` ${t('gmailLinkHelp')}` }));
+  } }, t('gmailConnect'));
+  check();
+  return h('div', {}, status, h('div', { class: 'row' }, connect, h('button', { class: 'ghost', onclick: check }, t('gmailRecheck'))), link);
 }
 
 // --- stats ----------------------------------------------------------------------
@@ -338,11 +431,26 @@ async function stats() {
 }
 
 // --- clipper: the bookmarklet lands here with the page you were reading ------------------
-async function clip(url) {
-  render(h('h1', { text: t('importLink') }), h('p', { class: 'muted', text: url || '' }));
-  const r = await api('/api/jobs/import', { method: 'POST', body: { url } });
-  if (r.ok) location.hash = `#/job/${r.body.job.id}`;
-  else render(h('h1', { text: t('importLink') }), h('p', { class: 'notice', text: errorText(r) }), h('a', { href: '#/jobs' }, h('button', { class: 'ghost' }, t('jobs'))));
+// It runs in your own browser and brings the text along, so the server never has to open the page.
+const MANUAL_SITE = /(^|\.)(linkedin\.com|indeed\.(com|fr|ma)|myworkdayjobs\.com|myworkdaysite\.com)$/;
+const manualSite = (url) => { try { return MANUAL_SITE.test(new URL(url).hostname); } catch { return false; } };
+const clipperCode = (origin) => `javascript:(()=>{const s=String(getSelection());const d={u:location.href,t:(document.querySelector('h1')?.innerText||document.title).trim().slice(0,200),d:(s.length>80?s:(document.querySelector('main')||document.body).innerText).slice(0,15000)};open('${origin}/#/clip/'+encodeURIComponent(JSON.stringify(d)))})()`;
+
+async function clip(data) {
+  let page = null;
+  try { page = JSON.parse(data); } catch { /* an old bookmark sends only the address */ }
+  const url = page?.u ?? data ?? '';
+  const f = page && { title: textInput(page.t), company: textInput(''), location: textInput(''), description: h('textarea', { rows: 12, value: page.d }) };
+  // Any page can link here, so nothing is imported until you press the button.
+  const save = async () => {
+    const r = page
+      ? await api('/api/jobs', { method: 'POST', body: { job: { url, ...Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value])) } } })
+      : await api('/api/jobs/import', { method: 'POST', body: { url } });
+    if (r.ok) location.hash = `#/job/${r.body.job.id}`; else toast(r.body?.message || errorText(r));
+  };
+  render(h('h1', { text: t('importLink') }), h('p', { class: 'url', text: url }),
+    f ? h('div', { class: 'panel' }, h('div', { class: 'fields' }, field('title', f.title), field('company', f.company), field('location', f.location)), field('description', f.description)) : null,
+    h('div', { class: 'row' }, h('button', { onclick: save }, t('importLink')), h('a', { href: '#/jobs', class: 'button ghost' }, t('cancel'))));
 }
 
 // --- applications -------------------------------------------------------------
@@ -386,7 +494,8 @@ async function applicationDetail(id) {
   const act = (action) => async (e) => {
     if (action === 'approve' && recipient && !recipient.trusted && !confirm(`${t('recipientCheck')}: ${recipient.reason}. ${t('sendAnyway')}`)) return;
     e.target.disabled = true;
-    const r = await api(`/api/applications/${id}/${action}`, { method: 'POST', body: {} });
+    let r = await api(`/api/applications/${id}/${action}`, { method: 'POST', body: {} });
+    if (r.body.error === 'maybe_sent' && confirm(t('err_maybe_sent'))) r = await api(`/api/applications/${id}/${action}`, { method: 'POST', body: { force: true } });
     e.target.disabled = false;
     if (r.ok && r.body.takeoverId) { location.hash = `#/control/${r.body.takeoverId}`; return; }
     toast(r.ok ? t(`done_${action}`) : errorText(r));
@@ -428,13 +537,15 @@ async function applicationDetail(id) {
       app.error ? h('div', { class: 'notice', text: app.error }) : null,
       app.status === 'needs_you' && !app.review?.edited ? h('div', { class: 'notice small', text: t('needsYouHelp') }) : null,
       h('div', { class: 'row' },
+        canApprove && !recipient && manualSite(job.applyUrl) ? h('a', { class: 'button', href: job.applyUrl, target: '_blank', rel: 'noopener noreferrer' }, t('openPosting')) :
         canApprove ? h('button', { onclick: act('approve') }, recipient ? t('approve') : t('approveForm')) : null,
-        control ? h('a', { href: `#/control/${control.id}` }, h('button', {}, t('takeControl'))) : null,
-        ['form_open', 'failed'].includes(app.status) ? h('button', { class: 'ghost', onclick: act('sent') }, t('markSent')) : null,
+        control ? h('a', { href: `#/control/${control.id}`, class: 'button' }, t('takeControl')) : null,
+        ['form_open', 'failed'].includes(app.status) || (app.status === 'queued' && !recipient && manualSite(job.applyUrl)) ? h('button', { class: 'ghost', onclick: act('sent') }, t('markSent')) : null,
         !['sent', 'writing', 'sending'].includes(app.status) ? h('button', { class: 'ghost', onclick: act('retry') }, t('retry')) : null,
         !['sent', 'rejected'].includes(app.status) ? h('button', { class: 'danger', onclick: act('reject') }, t('reject')) : null),
       h('div', { class: 'row small' },
-        app.pdfPath ? h('a', { href: `/api/applications/${id}/resume.pdf`, target: '_blank', rel: 'noopener' }, t('resumePdf')) : null,
+        app.pdfPath ? h('a', { href: `/api/applications/${id}/resume.pdf`, target: '_blank', rel: 'noopener' }, `${t('resumePdf')} ${app.draft?.language === 'fr' ? 'FR' : 'EN'}`) : null,
+        app.pdfPath ? h('a', { href: `/api/applications/${id}/resume-alt.pdf`, target: '_blank', rel: 'noopener' }, `${t('resumePdf')} ${app.draft?.language === 'fr' ? 'EN' : 'FR'}`) : null,
         app.pdfPath ? h('a', { href: `/api/applications/${id}/letter.pdf`, target: '_blank', rel: 'noopener' }, t('letterPdf')) : null,
         h('a', { href: `#/job/${job.id}`, text: t('jobs') }),
         h('span', { class: 'muted', text: `${t('round')} ${app.round} · ${t('cost')} $${cost.toFixed(4)}` }))),
@@ -461,7 +572,7 @@ async function applicationDetail(id) {
 function inboxRow(item) {
   return h('div', { class: 'list-row' },
     h('div', {}, h('div', { text: item.message }), h('div', { class: 'small muted' }, when(item.createdAt), item.applicationId ? [' · ', h('a', { href: `#/app/${item.applicationId}`, text: t('queue') })] : null)),
-    item.takeoverId && !item.answeredAt ? h('a', { href: `#/control/${item.takeoverId}` }, h('button', { class: 'small' }, t('takeControl'))) :
+    item.takeoverId && !item.answeredAt ? h('a', { href: `#/control/${item.takeoverId}`, class: 'button small' }, t('takeControl')) :
     item.answeredAt ? h('span', { class: 'pill good', text: t('done') }) : h('button', { class: 'ghost small', onclick: async (e) => {
       await api(`/api/inbox/${item.id}/answer`, { method: 'POST', body: { answer: 'done' } });
       e.target.closest('.list-row').remove();
@@ -665,7 +776,11 @@ async function ai() {
     const prov = select(agents[name].providerId, [['', '—'], ...providers.map((p) => [p.id, p.name])]);
     const model = select(agents[name].model, [['', '—'], ...modelOptions(agents[name].providerId)]);
     prov.addEventListener('change', () => { model.replaceChildren(...[['', '—'], ...modelOptions(prov.value)].map(([v, l]) => h('option', { value: v, text: l }))); });
-    return { name, prov, model, node: h('div', { class: 'fields' }, field(name, prov), field('model', model)) };
+    // Effort (how long the model thinks) applies to subscription providers only.
+    const effort = select(agents[name].effort ?? '', [['', t('effortDefault')], ...['low', 'medium', 'high', 'xhigh', 'max'].map((x) => [x, x])]);
+    const gate = () => { effort.disabled = !providers.find((p) => p.id === prov.value)?.format.endsWith('-cli'); };
+    prov.addEventListener('change', gate); gate();
+    return { name, prov, model, effort, node: h('div', { class: 'fields' }, field(name, prov), field('model', model), field('effort', effort)) };
   };
   const rows = ['scout', 'writer', 'reviewer'].map(agentRow);
   render(
@@ -687,7 +802,7 @@ async function ai() {
     editor,
     h('div', { class: 'panel' }, h('h2', { text: t('agentModels') }), rows.map((r) => r.node),
       h('button', { onclick: async () => {
-        const body = Object.fromEntries(rows.map((r) => [r.name, { providerId: r.prov.value, model: r.model.value }]));
+        const body = Object.fromEntries(rows.map((r) => [r.name, { providerId: r.prov.value, model: r.model.value, effort: r.effort.disabled ? '' : r.effort.value }]));
         const r = await api('/api/settings', { method: 'PUT', body: { settings: { agents: body } } });
         toast(r.ok ? t('saved') : errorText(r));
         refreshState();
@@ -699,7 +814,7 @@ async function ai() {
 
 function editProvider(holder, p, presets, reload) {
   const f = {
-    name: textInput(p.name ?? ''), format: select(p.format ?? 'openai', [['openai', 'OpenAI-compatible'], ['anthropic', 'Anthropic']]),
+    name: textInput(p.name ?? ''), format: select(p.format ?? 'openai', [['openai', 'OpenAI-compatible'], ['anthropic', 'Anthropic'], ['claude-cli', 'Claude subscription'], ['codex-cli', 'ChatGPT subscription'], ['gemini-cli', 'Gemini subscription']]),
     baseUrl: textInput(p.baseUrl ?? '', { placeholder: 'https://api.openai.com/v1' }), apiKey: textInput('', { type: 'password', placeholder: p.id ? t('keyKept') : '', autocomplete: 'off' }),
   };
   const models = (p.models ?? []).map((m) => ({ ...m }));
@@ -714,6 +829,7 @@ function editProvider(holder, p, presets, reload) {
     const x = presets[Number(e.target.value)];
     if (!x) return;
     f.name.value = x.name; f.format.value = x.format; f.baseUrl.value = x.baseUrl;
+    if (x.models) { models.length = 0; models.push(...x.models.map((m) => ({ id: m.id, inPrice: 0, outPrice: 0 }))); drawModels(); }
   } });
   holder.replaceChildren(h('div', { class: 'panel' }, h('h2', { text: p.id ? p.name : t('addProvider') }),
     p.id ? null : field('preset', preset),
@@ -816,6 +932,7 @@ async function settings() {
     dailySpend: textInput(l.dailySpend ?? '', { type: 'number', step: 'any', min: 0 }),
     dailyApplications: textInput(l.dailyApplications ?? '', { type: 'number', min: 0 }),
     maxRounds: textInput(l.maxRounds, { type: 'number', min: 1, max: 20 }),
+    dailyCliCalls: textInput(l.dailyCliCalls ?? '', { type: 'number', min: 0 }),
     minScore: textInput(l.minScore, { type: 'number', min: 0, max: 100 }),
     autoWrite: h('input', { type: 'checkbox', checked: l.autoWrite }),
   };
@@ -852,15 +969,15 @@ async function settings() {
     h('div', { class: 'panel' }, h('h2', { text: t('blacklist') }), h('p', { class: 'small muted', text: t('blacklistHelp') }),
       field('blCompanies', blCompanies), field('blKeywords', blKeywords),
       h('div', { class: 'row' }, h('button', { onclick: () => save({ blacklist: { companies: lines(blCompanies.value), keywords: lines(blKeywords.value) } }) }, t('save')),
-        h('a', { href: '/api/calendar.ics', download: 'jobpilot.ics' }, h('button', { class: 'ghost' }, t('calendarExport'))))),
+        h('a', { href: '/api/calendar.ics', download: 'jobpilot.ics', class: 'button ghost' }, t('calendarExport')))),
     h('div', { class: 'panel' }, h('h2', { text: t('alertsTitle') }), h('p', { class: 'small muted', text: t('alertsHelp') }),
       field('alertMin', alertMin), h('button', { onclick: () => save({ alerts: { minScore: alertMin.value } }) }, t('save')),
       h('h3', { text: t('clipper') }), h('p', { class: 'small muted', text: t('clipperHelp') }),
-      h('a', { class: 'button ghost', href: `javascript:(()=>{location.href='${location.origin}/#/clip/'+encodeURIComponent(location.href)})()`, onclick: (e) => e.preventDefault(), text: t('clipperName') })),
+      h('a', { class: 'button ghost', href: clipperCode(location.origin), onclick: (e) => e.preventDefault(), text: t('clipperName') })),
     h('div', { class: 'panel' }, h('h2', { text: t('limits') }), h('div', { class: 'fields' },
-      field('dailySpend', lf.dailySpend), field('dailyApplications', lf.dailyApplications), field('maxRounds', lf.maxRounds), field('minScore', lf.minScore)),
+      field('dailySpend', lf.dailySpend), field('dailyApplications', lf.dailyApplications), field('maxRounds', lf.maxRounds), field('minScore', lf.minScore), field('dailyCliCalls', lf.dailyCliCalls)),
     h('label', { class: 'check' }, lf.autoWrite, t('autoWrite')),
-    h('button', { onclick: () => save({ limits: { dailySpend: lf.dailySpend.value, dailyApplications: lf.dailyApplications.value, maxRounds: lf.maxRounds.value, minScore: lf.minScore.value, autoWrite: lf.autoWrite.checked } }) }, t('save'))),
+    h('button', { onclick: () => save({ limits: { dailySpend: lf.dailySpend.value, dailyApplications: lf.dailyApplications.value, maxRounds: lf.maxRounds.value, minScore: lf.minScore.value, autoWrite: lf.autoWrite.checked, dailyCliCalls: lf.dailyCliCalls.value } }) }, t('save'))),
     h('div', { class: 'panel' }, h('h2', { text: t('letterDefaults') }), h('div', { class: 'fields' }, field('letterLanguage', letterLang), field('tone', tone)),
       h('button', { onclick: () => save({ letter: { language: letterLang.value, tone: tone.value } }) }, t('save'))),
     h('div', { class: 'panel' }, h('h2', { text: t('templates') }), h('div', { class: 'fields' }, field('resumeTemplate', resumeTpl), field('letterTemplate', letterTpl)),
@@ -878,7 +995,7 @@ async function settings() {
       } }, t('add'))),
     h('div', { class: 'panel' }, h('h2', { text: t('weights') }), h('div', { class: 'fields' }, Object.entries(wf).map(([k, el]) => h('label', {}, k, el))),
       h('button', { onclick: () => save({ weights: Object.fromEntries(Object.entries(wf).map(([k, el]) => [k, Number(el.value)])) }) }, t('save'))),
-    h('div', { class: 'panel' }, h('h2', { text: t('mailTitle') }), h('div', { class: 'fields' }, field('mailProvider', mailMode), field('mailSyncMinutes', mailEvery)), mailNote,
+    h('div', { class: 'panel' }, h('h2', { text: t('mailTitle') }), gmailConnect(), h('div', { class: 'fields' }, field('mailProvider', mailMode), field('mailSyncMinutes', mailEvery)), mailNote,
       h('div', { class: 'row' },
         h('button', { onclick: () => save({ mail: { provider: mailMode.value, syncMinutes: mailEvery.value } }) }, t('save')),
         h('button', { class: 'ghost', onclick: async () => {
@@ -1060,7 +1177,7 @@ function base64UrlToBytes(text) {
 }
 
 function more() {
-  render(h('h1', { text: t('more') }), h('div', { class: 'panel' }, ['search', 'profile', 'sites', 'accounts', 'ai', 'settings'].map((k) => h('div', { class: 'list-row' }, h('a', { href: `#/${k}`, text: t(k) })))));
+  render(h('h1', { text: t('more') }), h('div', { class: 'panel' }, IN_MORE.map((k) => h('a', { href: `#/${k}`, class: 'menu-row' }, icon(k), navLabel(k)))));
 }
 
 // --- boot ---------------------------------------------------------------------

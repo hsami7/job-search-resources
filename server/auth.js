@@ -9,8 +9,8 @@ import path from 'node:path';
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const COOKIE = 'jp_sid';
 // Long sessions that renew while you use the app, so a device you use stays signed in.
-const SESSION_DAYS = 30;
-const RENEW_BELOW_DAYS = 20;
+const SESSION_DAYS = 180;
+const RENEW_BELOW_DAYS = 150;
 
 export const hostOf = (raw) => {
   const h = String(raw ?? '').toLowerCase();
@@ -29,14 +29,15 @@ export function loadAccess({ env = process.env, dataDir }) {
   if (!hosts.size) return null;
   const file = path.join(dataDir, 'access-token');
   let token = existsSync(file) ? readFileSync(file, 'utf8').trim() : '';
-  if (!token) {
+  const fresh = !token;
+  if (fresh) {
     token = randomBytes(32).toString('base64url');
     mkdirSync(dataDir, { recursive: true });
     writeFileSync(file, token + '\n', { mode: 0o600 });
   }
   // Optional: the address your phone uses (e.g. https://pc.tailnet.ts.net:10446), shown on the PC.
   const publicUrl = /^https:\/\//.test(String(env.JOBPILOT_PUBLIC_URL ?? '')) ? env.JOBPILOT_PUBLIC_URL.replace(/\/+$/, '') : '';
-  return { hosts, token, publicUrl };
+  return { hosts, token, publicUrl, fresh };
 }
 
 const cookieOf = (req) => String(req.headers.cookie ?? '').split(';').map((p) => p.trim().split('=')).find(([k]) => k === COOKIE)?.[1];

@@ -1,0 +1,19 @@
+# docker compose up -d --build   then:   docker compose logs jobpilot | grep "sign in"
+# The port is published on this machine only; to reach it from a phone use Tailscale (see README) and set the two variables below.
+services:
+  jobpilot:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4320:4320"
+    volumes:
+      - jobpilot-data:/data
+    environment:
+      # Add your tailnet name to reach it from a phone: JOBPILOT_ALLOWED_HOSTS: localhost,127.0.0.1,pc.tailnet.ts.net
+      JOBPILOT_ALLOWED_HOSTS: localhost,127.0.0.1
+      TZ: ${TZ:-Africa/Casablanca}   # the daily run and daily limits follow this clock
+      # JOBPILOT_PUBLIC_URL: https://pc.tailnet.ts.net:10446
+      # JOBPILOT_SECRET_KEY: choose-a-long-random-string   (otherwise a key file is created in the volume)
+    shm_size: 512mb
+volumes:
+  jobpilot-data:

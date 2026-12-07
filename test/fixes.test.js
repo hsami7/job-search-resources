@@ -101,3 +101,56 @@ test('job state "ghosted" exists and the search no longer stamps the query kind 
   await runSearch({ db: c2.db, deps: { ai: c2.ai, browser: c2.browser, inbox: c2.inbox, fetchImpl }, query: 'stage', kind: 'internship', siteIds: ['x'] });
   assert.equal(c2.db.prepare("SELECT kind FROM jobs WHERE title LIKE 'Senior Java%'").get().kind, 'job');
 });
+
+test('subscription providers: tools are switched off, app secrets stay out, replies are parsed, the daily call cap and plan limit pause the work', async () => {
+  const { cliCommand, cliEnv, parseCli } = await import('../server/cli-ai.js');
+  const claude = cliCommand('claude-cli', { system: 'S', user: 'U', model: 'default' });
+  assert.equal(claude.args[claude.args.indexOf('--tools') + 1], '');
+  assert.ok(claude.args.includes('--strict-mcp-config') && !claude.args.includes('--model'));
+  const codex = cliCommand('codex-cli', { system: 'S', user: 'U', model: 'm' }, { outFile: '/tmp/x' });
+  assert.ok(codex.args.join(' ').includes('--disable shell_tool') && codex.args.join(' ').includes('--sandbox read-only'));
+  assert.deepEqual(cliEnv({ PATH: '/p', HOME: '/h', JOBPILOT_SECRET_KEY: 's', ANTHROPIC_API_KEY: 'k' }), { PATH: '/p', HOME: '/h' });
+  assert.equal(parseCli('claude-cli', JSON.stringify({ result: 'hi', usage: { input_tokens: 2, output_tokens: 3 } })).text, 'hi');
+  assert.equal(parseCli('codex-cli', '{"type":"turn.completed","usage":{"output_tokens":4}}\n', 'yo').tokensOut, 4);
+
+  const { createAi, saveProvider, AiUnavailable, LimitReached } = await import('../server/ai.js');
+  const { setSetting } = await import('../server/settings.js');
+  const ctx = setup();
+  const { id } = saveProvider(ctx.db, ctx.secrets, { name: 'Plan', format: 'claude-cli', baseUrl: 'ignored', models: [{ id: 'default' }] });
+  setSetting(ctx.db, 'agents', { writer: { providerId: id, model: 'default' } });
+  setSetting(ctx.db, 'limits', { dailySpend: 2, dailyCliCalls: 1 });
+  const ai = createAi({ db: ctx.db, secrets: ctx.secrets, cliImpl: async () => ({ text: 'ok', tokensIn: 1, tokensOut: 1 }) });
+  assert.equal((await ai.chat('writer', { system: 's', user: 'u' })).text, 'ok');
+  await assert.rejects(ai.chat('writer', { system: 's', user: 'u' }), LimitReached);
+  setSetting(ctx.db, 'limits', { dailySpend: 2, dailyCliCalls: null });
+  const limited = createAi({ db: ctx.db, secrets: ctx.secrets, cliImpl: async () => { throw Object.assign(new Error('usage limit'), { limited: true }); } });
+  await assert.rejects(limited.chat('writer', { system: 's', user: 'u' }), AiUnavailable);
+});
+
+test('each agent gets its own model and effort on subscription providers', async () => {
+  const { cliCommand } = await import('../server/cli-ai.js');
+  const a = cliCommand('claude-cli', { system: 'S', user: 'U', model: 'opus', effort: 'high' }).args.join(' ');
+  assert.ok(a.includes('--model opus') && a.includes('--effort high'));
+  assert.ok(cliCommand('codex-cli', { system: 'S', user: 'U', model: 'default', effort: 'low' }).args.includes('model_reasoning_effort="low"'));
+  assert.ok(!cliCommand('claude-cli', { system: 'S', user: 'U', effort: 'turbo' }).args.includes('--effort'), 'unknown effort is dropped');
+  const { createAi, saveProvider } = await import('../server/ai.js');
+  const { setSetting } = await import('../server/settings.js');
+  const ctx = setup();
+  const { id } = saveProvider(ctx.db, ctx.secrets, { name: 'Plan', format: 'claude-cli', models: [{ id: 'opus' }, { id: 'haiku' }] });
+  setSetting(ctx.db, 'agents', { writer: { providerId: id, model: 'opus', effort: 'max' }, scout: { providerId: id, model: 'haiku', effort: 'low' } });
+  const seen = [];
+  const ai = createAi({ db: ctx.db, secrets: ctx.secrets, cliImpl: async (f, r) => { seen.push(`${r.model}/${r.effort}`); return { text: 'ok', tokensIn: 0, tokensOut: 0 }; } });
+  await ai.chat('writer', { system: 's', user: 'u' }); await ai.chat('scout', { system: 's', user: 'u' });
+  assert.deepEqual(seen, ['opus/max', 'haiku/low']);
+});
+
+test('gemini subscription: dangerous actions are denied and a reply that used any tool is thrown away', async () => {
+  const { cliCommand, parseCli } = await import('../server/cli-ai.js');
+  const c = cliCommand('gemini-cli', { system: 'S', user: 'U', model: 'gemini-4-hydrogen', effort: 'max' });
+  const rules = JSON.parse(c.args[c.args.indexOf('--settings') + 1]).permissions.deny;
+  for (const r of ['read_file(*)', 'write_file(*)', 'command(*)', 'unsandboxed(*)', 'execute_url(*)']) assert.ok(rules.includes(r), r);
+  assert.ok(c.args.includes('gemini-4-hydrogen-xhigh') && !c.args.includes('--dangerously-skip-permissions'));
+  const ok = '{"event":"result","result":{"status":"SUCCESS","response":"hi","usage":{"output_tokens":1}}}';
+  assert.equal(parseCli('gemini-cli', ok).text, 'hi');
+  assert.throws(() => parseCli('gemini-cli', `{"event":"step_update","step_update":{"step_type":"tool","tool_name":"search_web"}}\n${ok}`), /search_web/);
+});

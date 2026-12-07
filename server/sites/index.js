@@ -5,6 +5,7 @@ import { now, parseJson } from '../db.js';
 import { logEvent } from '../events.js';
 import { UNTRUSTED_RULE, untrusted } from '../ai.js';
 import { PRESETS } from './presets.js';
+import { countryName, inCountries } from '../../web/countries.js';
 import { detectChallenge } from '../challenge.js';
 import { SiteBlocked, assertPublicUrl, checkBlocked, fetchJson, fetchText, fillTemplateUrl, htmlToText, matchesQuery, robotsAllows, sleep } from './web.js';
 
@@ -40,6 +41,23 @@ const ADAPTERS = {
       .map((j) => ({ title: j.position, company: j.company, location: j.location || 'Remote', remote: 'Remote',
         salary: j.salary_min ? `${j.salary_min}-${j.salary_max} USD` : '', skills: j.tags, description: strip(j.description), url: j.url }))
       .filter((p) => matchesQuery(p, query));
+  },
+
+  async jobicy({ query, max, deps }) {
+    const word = encodeURIComponent(query.split(/\s+/)[0]); // its "tag" search takes one word; the rest is matched here
+    const data = await fetchJson(`https://jobicy.com/api/v2/remote-jobs?count=${Math.min(max, 100)}&tag=${word}`, deps);
+    return (data.jobs ?? []).map((j) => ({
+      title: j.jobTitle, company: j.companyName, location: j.jobGeo || 'Remote', remote: 'Remote', contract: [j.jobType].flat().join(', '),
+      description: strip(j.jobDescription), url: j.url,
+    })).filter((p) => matchesQuery(p, query));
+  },
+
+  async himalayas({ query, deps }) {
+    const data = await fetchJson(`https://himalayas.app/jobs/api/search?q=${encodeURIComponent(query)}`, deps);
+    return (data.jobs ?? []).map((j) => ({
+      title: j.title, company: j.companyName, location: (j.locationRestrictions ?? []).join(', ') || 'Remote', remote: 'Remote',
+      contract: j.employmentType, description: strip(j.description), url: j.applicationLink,
+    }));
   },
 
   // Company boards: config.companies is a list of board slugs.
@@ -193,13 +211,25 @@ export function cleanListings(listings, { text, url }) {
   });
 }
 
-export async function searchSite(site, { query, location = '', max, forceBrowser = false }, deps) {
+export async function searchSite(site, { query, location = '', countries = [], max, forceBrowser = false }, deps) {
   const adapter = ADAPTERS[site.kind];
   if (!adapter) throw new Error(`unknown site kind ${site.kind}`);
   const config = site.config ?? {};
   const limit = Math.min(max ?? site.maxResults, site.maxResults);
-  const postings = await adapter({ query, location, max: limit, site, config, deps, forceBrowser });
-  return postings.slice(0, limit);
+  const run = (where) => adapter({ query, location: where, max: limit, site, config, deps, forceBrowser });
+  if (!countries.length) return (await run(location)).slice(0, limit);
+  // A Morocco board only has Moroccan jobs: all of it or none of it.
+  if (site.region === 'morocco') return countries.includes('MA') ? (await run(location)).slice(0, limit) : [];
+  // A search address with {location} is asked once per country; every other source is read once and filtered.
+  if (site.kind === 'custom' && config.searchUrl?.includes('{location}')) {
+    const out = [];
+    for (const [i, code] of countries.entries()) {
+      if (i) await sleep(site.rateMs);
+      out.push(...(await run([location, countryName(code)].filter(Boolean).join(', '))).slice(0, limit));
+    }
+    return out;
+  }
+  return (await run(location)).filter((p) => inCountries(p.location, countries)).slice(0, limit);
 }
 
 // Full posting text for listings that only had a title and a link.

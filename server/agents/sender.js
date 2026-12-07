@@ -2,14 +2,16 @@
 // browser and left open for you to check and submit. The app never clicks a
 // site's final submit button, because a form can ask things your facts cannot
 // answer and a wrong click cannot be undone.
-import { readFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import nodemailer from 'nodemailer';
 import { getSetting } from '../settings.js';
 import { DEFAULT_RUN, gmailSend } from '../composio.js';
 import { bankAnswer } from '../facts.js';
 import { detectChallenge } from '../challenge.js';
 
-const FREE_MAIL = new Set(['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.fr', 'hotmail.com', 'hotmail.fr', 'outlook.com', 'outlook.fr',
+export const FREE_MAIL = new Set(['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.fr', 'hotmail.com', 'hotmail.fr', 'outlook.com', 'outlook.fr',
   'live.com', 'live.fr', 'msn.com', 'icloud.com', 'me.com', 'aol.com', 'gmx.com', 'gmx.fr', 'proton.me', 'protonmail.com', 'yandex.com',
   'mail.com', 'menara.ma', 'laposte.net', 'orange.fr', 'free.fr', 'sfr.fr']);
 const SECOND_LEVEL = new Set(['co', 'com', 'net', 'org', 'gov', 'ac', 'edu', 'gouv']);
@@ -24,7 +26,7 @@ export function registrableDomain(host) {
 
 // Hosts of job boards and ATS vendors. An address on one of these belongs to the
 // listing site, not to the employer, so it never counts as "the employer's domain".
-const BOARD_DOMAINS = new Set(['remotive.com', 'arbeitnow.com', 'remoteok.com', 'greenhouse.io', 'lever.co', 'ashbyhq.com', 'workable.com',
+export const BOARD_DOMAINS = new Set(['remotive.com', 'arbeitnow.com', 'remoteok.com', 'greenhouse.io', 'lever.co', 'ashbyhq.com', 'workable.com',
   'myworkdayjobs.com', 'workday.com', 'smartrecruiters.com', 'recruitee.com', 'teamtailor.com', 'bamboohr.com', 'icims.com', 'jobvite.com',
   'linkedin.com', 'indeed.com', 'glassdoor.com', 'welcometothejungle.com', 'wellfound.com', 'angel.co', 'weworkremotely.com', 'internshala.com',
   'rekrute.com', 'emploi.ma', 'bayt.com', 'dreamjob.ma', 'optioncarriere.ma', 'marocannonces.com', 'alwadifa-maroc.com', 'anapec.org',
@@ -54,6 +56,12 @@ export function recipientCheck(job) {
   return { trusted: false, code: 'rc_mismatch', params: { email }, reason: `${email} does not match the company or the posting's site` };
 }
 
+// "Sami_Test_CV_FR.pdf": your name, what it is, and its language. Used for downloads and attachments alike.
+export function documentName(person, what, language) {
+  const name = String(person ?? '').replace(/[^\p{L}\p{M}\p{N} _-]/gu, '').trim().replace(/\s+/g, '_');
+  return `${[name, what, language?.toUpperCase()].filter(Boolean).join('_')}.pdf`;
+}
+
 export function sentToday(db, at = new Date()) {
   const start = new Date(at);
   start.setHours(0, 0, 0, 0);
@@ -67,11 +75,20 @@ export function canSendMore(db) {
 
 const mailText = (facts, draft) => `${draft.letter.body}\n\n${facts.contact.name}\n${[facts.contact.email, facts.contact.phone].filter(Boolean).join(' · ')}`;
 
-export async function sendEmail({ db, secrets, transportFactory = nodemailer.createTransport, composio = DEFAULT_RUN }, { job, facts, draft, pdfPath, letterPdfPath }) {
+export async function sendEmail({ db, secrets, transportFactory = nodemailer.createTransport, composio = DEFAULT_RUN }, { job, facts, draft, pdfPath, altPdfPath, letterPdfPath }) {
+  const name = facts.contact.name;
+  const [first, second] = draft.language === 'fr' ? ['fr', 'en'] : ['en', 'fr'];
+  const files = [[pdfPath, documentName(name, 'CV', first)], [altPdfPath, documentName(name, 'CV', second)], [letterPdfPath, documentName(name, 'Letter', first)]].filter(([file]) => file);
   if (getSetting(db, 'mail').provider === 'composio') {
     const subject = draft.letter.subject || `${job.title}${facts.contact.name ? ` - ${facts.contact.name}` : ''}`;
-    const sent = await gmailSend(composio, { to: job.applyEmail, subject, body: mailText(facts, draft), attachments: [pdfPath, letterPdfPath].filter(Boolean) });
-    return sent;
+    // Composio names an attachment after its file, so the files are copied under readable names first.
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'jobpilot-mail-'));
+    try {
+      const attachments = files.map(([file, as]) => { const copy = path.join(dir, as); copyFileSync(file, copy); return copy; });
+      return await gmailSend(composio, { to: job.applyEmail, subject, body: mailText(facts, draft), attachments });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
   const smtp = getSetting(db, 'smtp');
   if (!smtp.host || !smtp.user || !smtp.passEnc) throw new Error('email is not set up (Settings -> Email)');
@@ -79,12 +96,9 @@ export async function sendEmail({ db, secrets, transportFactory = nodemailer.cre
     host: smtp.host, port: Number(smtp.port) || 587, secure: Boolean(smtp.secure),
     auth: { user: smtp.user, pass: secrets.open(smtp.passEnc) },
   });
-  const name = facts.contact.name || 'resume';
-  const safeName = name.replace(/[^\p{L}\p{N} _-]/gu, '').trim().replace(/\s+/g, '_') || 'resume';
-  const attachments = [{ filename: `${safeName}_CV.pdf`, content: readFileSync(pdfPath), contentType: 'application/pdf' }];
-  if (letterPdfPath) attachments.push({ filename: `${safeName}_Letter.pdf`, content: readFileSync(letterPdfPath), contentType: 'application/pdf' });
+  const attachments = files.map(([file, as]) => ({ filename: as, content: readFileSync(file), contentType: 'application/pdf' }));
   const info = await transport.sendMail({
-    from: smtp.from || `"${name}" <${smtp.user}>`,
+    from: smtp.from || `"${name || 'Candidate'}" <${smtp.user}>`,
     to: job.applyEmail,
     replyTo: facts.contact.email || undefined,
     subject: draft.letter.subject || `${job.title}${facts.contact.name ? ` - ${facts.contact.name}` : ''}`,

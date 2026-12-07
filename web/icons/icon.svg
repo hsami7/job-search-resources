@@ -1,6 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#0f172a"/>
-  <path d="M136 300 L256 132 L376 300 L256 248 Z" fill="#60a5fa"/>
-  <path d="M256 248 L256 380" stroke="#e5e9f0" stroke-width="28" stroke-linecap="round"/>
-  <circle cx="256" cy="396" r="22" fill="#e5e9f0"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="jobPilot">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1e3a8a"/><stop offset="1" stop-color="#0f172a"/></linearGradient>
+    <linearGradient id="wing" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#93c5fd"/><stop offset="1" stop-color="#ffffff"/></linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- briefcase: the job -->
+  <path d="M196 262v-22c0-15 12-27 27-27h66c15 0 27 12 27 27v22" fill="none" stroke="#f8fafc" stroke-width="22" stroke-linejoin="round"/>
+  <rect x="104" y="262" width="304" height="164" rx="30" fill="#2563eb"/>
+  <path d="M104 322h304" stroke="#1e3a8a" stroke-width="14"/>
+  <rect x="232" y="302" width="48" height="42" rx="10" fill="#fbbf24"/>
+  <!-- paper plane: the pilot taking the application out -->
+  <path d="M130 156 424 66 336 236 276 178z" fill="url(#wing)"/>
+  <path d="M424 66 276 178 268 232 301 202z" fill="#60a5fa"/>
+  <path d="M64 214c28-2 52-12 72-30" fill="none" stroke="#fbbf24" stroke-width="14" stroke-linecap="round" stroke-dasharray="2 30"/>
 </svg>

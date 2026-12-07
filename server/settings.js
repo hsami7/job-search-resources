@@ -8,7 +8,7 @@ export const DEFAULTS = Object.freeze({
   lastDailyRun: '',
   dailyAttempts: { date: '', count: 0 },
   // Spend is in dollars. null = no limit (only on purpose; unattended writing refuses to start without a spend cap). autoWrite: start the Writer for every match >= minScore after a search.
-  limits: { dailySpend: 2, dailyApplications: 10, maxRounds: 5, minScore: 60, autoWrite: true, maxAutoStart: 10 },
+  limits: { dailySpend: 2, dailyApplications: 10, maxRounds: 5, minScore: 60, autoWrite: true, maxAutoStart: 10, dailyCliCalls: 60 },
   agents: {
     scout: { providerId: '', model: '' },
     writer: { providerId: '', model: '' },
@@ -22,7 +22,7 @@ export const DEFAULTS = Object.freeze({
   blacklist: { companies: [], keywords: [] },
   weights: { skills: 45, title: 25, location: 15, contract: 10, salary: 5 },
   // provider: 'smtp' (below) or 'composio' (Gmail through the composio CLI; also reads replies).
-  mail: { provider: 'smtp', syncMinutes: 15, lastSync: '' },
+  mail: { provider: 'composio', syncMinutes: 15, lastSync: '' },
   smtp: { host: '', port: 587, secure: false, user: '', passEnc: '', from: '' },
   savedPasswords: { enabled: false, items: {} },
   // Optional link to a full remote desktop (e.g. noVNC), shown on the take-control screen.

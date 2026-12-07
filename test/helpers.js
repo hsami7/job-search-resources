@@ -64,9 +64,9 @@ export function fakeVendor(script = {}) {
     const system = body.messages[0].content;
     const user = body.messages[1].content;
     const agent = /You write a resume/.test(system) ? 'writer' : /You review a job application/.test(system) ? 'reviewer'
-      : /search result pages/.test(system) ? 'listings' : /extract structured data/.test(system) ? 'enrich' : /convert a resume/.test(system) ? 'parse' : 'other';
+      : /search result pages/.test(system) ? 'listings' : /extract structured data/.test(system) ? 'enrich' : /convert a resume/.test(system) ? 'parse' : /You translate a resume/.test(system) ? 'translate' : 'other';
     calls.push({ agent, system, user, url });
-    const value = take(agent) ?? (agent === 'enrich' ? { description: '', skills: [] } : { ok: true });
+    const value = take(agent) ?? (agent === 'translate' ? JSON.parse(user) : agent === 'enrich' ? { description: '', skills: [] } : { ok: true });
     return reply(JSON.stringify(value));
   };
   return { fetchImpl, calls };
@@ -80,6 +80,7 @@ export function setup({ vendor = fakeVendor(), facts = FACTS, limits = {}, compo
   const { id } = saveProvider(db, secrets, { name: 'Fake', format: 'openai', baseUrl: 'http://fake.local/v1', apiKey: 'sk-test', models: [{ id: 'm1', inPrice: 1, outPrice: 2 }] });
   setSetting(db, 'agents', { scout: { providerId: id, model: 'm1' }, writer: { providerId: id, model: 'm1' }, reviewer: { providerId: id, model: 'm1' } });
   setSetting(db, 'limits', { dailySpend: null, dailyApplications: null, maxRounds: 5, minScore: 60, autoWrite: true, ...limits });
+  setSetting(db, 'mail', { provider: 'smtp', syncMinutes: 15, lastSync: '' }); // tests use the fake SMTP unless they say otherwise
   if (facts) saveFacts(db, { facts, version: 0 });
   const ai = createAi({ db, secrets, fetchImpl: vendor.fetchImpl });
   const notes = [];

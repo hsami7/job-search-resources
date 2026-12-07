@@ -183,6 +183,15 @@ const MIGRATIONS = [
    CREATE INDEX mail_messages_app ON mail_messages(application_id);`,
   // 4: which CV template an application used, for the funnel by CV variant.
   `ALTER TABLE applications ADD COLUMN template_id TEXT;`,
+  // 5: subscription (command-line) providers. SQLite cannot drop a CHECK, so the table is rebuilt; saveProvider validates the format.
+  `CREATE TABLE providers_new (
+     id TEXT PRIMARY KEY, name TEXT NOT NULL, format TEXT NOT NULL, base_url TEXT NOT NULL,
+     key_enc TEXT NOT NULL DEFAULT '', models TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL
+   );
+   INSERT INTO providers_new SELECT id, name, format, base_url, key_enc, models, created_at FROM providers;
+   DROP TABLE providers;
+   ALTER TABLE providers_new RENAME TO providers;`,
+  `ALTER TABLE applications ADD COLUMN maybe_sent INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export function openDb(file) {

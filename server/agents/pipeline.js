@@ -2,7 +2,7 @@
 //                  -> approval queue (or auto-send) -> Sender -> tracker.
 // One application is processed at a time so spend and rate limits stay simple.
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { now, parseJson, transaction } from '../db.js';
 import { logEvent } from '../events.js';
@@ -14,6 +14,8 @@ import { documentData, getTemplate, renderPdf } from '../templates.js';
 import { enrich } from './scout.js';
 import { runReviewer } from './reviewer.js';
 import { runWriter } from './writer.js';
+import { translateResume } from './translate.js';
+import { looksInjected } from '../guard.js';
 import { MANUAL_ONLY, applyEntryUrl, atsOf, canSendMore, prefillForm, readAnswers, recipientCheck, sendEmail } from './sender.js';
 import { formatProblems, truthProblems } from './truth.js';
 import { assertPublicUrl } from '../sites/web.js';
@@ -108,7 +110,7 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
     const maxRounds = Math.min(Math.max(Number(limits.maxRounds) || 5, 1), 20);
     try {
       let job = getJob(db, app.jobId);
-      if (job.applyUrl && !warnedClosed.has(`write:${id}`)) {
+      if (job.applyUrl && !MANUAL_ONLY.has(atsOf(job.applyUrl)) && !warnedClosed.has(`write:${id}`)) {
         const live = await checkLive(job.applyUrl, { fetchImpl: liveFetch });
         if (live.live === false) {
           warnedClosed.add(`write:${id}`);
@@ -130,9 +132,10 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
           await producePdfs(id, { facts, draft });
           if (!setAppIf(id, 'writing', { status: 'queued', error: '' })) return;
           const recipient = recipientCheck(job);
-          if (autoSendAllowed(job) && job.applyEmail && recipient.trusted && canSendMore(db)) await send(id);
+          const injected = looksInjected(`${job.title}\n${job.description}`);
+          if (autoSendAllowed(job) && job.applyEmail && recipient.trusted && !injected && canSendMore(db)) await send(id);
           else {
-            const why = autoSendAllowed(job) && job.applyEmail && !recipient.trusted ? inbox.msg(recipient.code, recipient.params) : '';
+            const why = injected ? inbox.msg('injection_suspected') : autoSendAllowed(job) && job.applyEmail && !recipient.trusted ? inbox.msg(recipient.code, recipient.params) : '';
             inbox.add({ kind: 'ready', applicationId: id, code: 'ready', params: { title: job.title, company: job.company, round, why } });
           }
           return;
@@ -167,21 +170,26 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
     const resumeTpl = getTemplate(db, choice.resume) ?? getTemplate(db, 'default-resume-html');
     const letterTpl = getTemplate(db, choice.letter) ?? getTemplate(db, 'default-letter-html');
     const data = documentData({ facts, draft, language: draft.language });
+    // Every application carries the resume twice: in the posting's language and in the other one (French / English).
+    const other = draft.language === 'fr' ? 'en' : 'fr';
+    const altData = documentData({ facts, draft: { ...draft, resume: await translateResume(ai, draft.resume, other, id) }, language: other });
     mkdirSync(outDir, { recursive: true });
     const resumePath = path.join(outDir, `${id}-resume.pdf`);
     const letterPath = path.join(outDir, `${id}-letter.pdf`);
     writeFileSync(resumePath, await render(resumeTpl, data));
+    writeFileSync(path.join(outDir, `${id}-resume-alt.pdf`), await render(resumeTpl, altData));
     writeFileSync(letterPath, await render(letterTpl, data));
     setApp(id, { pdf_path: resumePath, template_id: resumeTpl.id });
     return { resumePath, letterPath };
   }
 
-  async function send(id) {
+  async function send(id, { force = false } = {}) {
     const app = getApplication(id);
     if (!app) return { error: 'not_found' };
     // PDFs exist only for a draft that passed review or that you edited yourself.
     if (!['queued', 'failed', 'form_open', 'needs_you'].includes(app.status) || !app.pdfPath) return { error: 'not_ready' };
     if (app.status === 'needs_you' && !app.review?.edited) return { error: 'edit_first' };
+    if (!force && db.prepare('SELECT maybe_sent FROM applications WHERE id = ?').get(id).maybe_sent) return { error: 'maybe_sent' };
     if (!canSendMore(db)) {
       inbox.add({ kind: 'limit', applicationId: id, code: 'cap_reached' });
       return { error: 'daily_cap_reached' };
@@ -191,12 +199,15 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
     const letterPath = app.pdfPath.replace(/-resume\.pdf$/, '-letter.pdf');
     if (!setAppIf(id, app.status, { status: 'sending' })) return { error: 'not_ready' };
     try {
-      if (job.applyUrl && !warnedClosed.has(`send:${id}`)) {
+      if (job.applyUrl && !MANUAL_ONLY.has(atsOf(job.applyUrl)) && !warnedClosed.has(`send:${id}`)) {
         const live = await checkLive(job.applyUrl, { fetchImpl: liveFetch });
         if (live.live === false) { warnedClosed.add(`send:${id}`); setAppIf(id, 'sending', { status: app.status }); return { error: 'posting_closed', message: inbox.msg('note_closed', { reason: live.reason }) }; }
       }
+      const altPath = app.pdfPath.replace(/-resume\.pdf$/, '-resume-alt.pdf');
+      // Written before both languages existed: make the missing one now.
+      if (!existsSync(altPath)) await producePdfs(id, { facts, draft: app.draft });
       if (job.applyEmail) {
-        const sent = await sendEmail({ db, secrets, transportFactory: mailer, ...(composio ? { composio } : {}) }, { job, facts, draft: app.draft, pdfPath: app.pdfPath, letterPdfPath: letterPath });
+        const sent = await sendEmail({ db, secrets, transportFactory: mailer, ...(composio ? { composio } : {}) }, { job, facts, draft: app.draft, pdfPath: app.pdfPath, altPdfPath: altPath, letterPdfPath: letterPath });
         // The Gmail thread lets the mailbox sync match the employer's reply to this application.
         db.prepare('UPDATE applications SET thread_id = ?, message_id = ? WHERE id = ?').run(sent?.threadId || null, sent?.messageId || null, id);
         markSent(id, 'email');
@@ -235,7 +246,8 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
       setAppIf(id, 'sending', { status: 'queued', error: inbox.msg('note_no_target') });
       return { error: 'no_apply_target' };
     } catch (error) {
-      setAppIf(id, 'sending', { status: 'failed', error: String(error?.message ?? error).slice(0, 500) });
+      const unsure = Boolean(job.applyEmail) && /timed? ?out|ETIMEDOUT|ECONNRESET|socket (hang up|closed)/i.test(`${error?.code} ${error?.message}`);
+      setAppIf(id, 'sending', { status: 'failed', error: unsure ? inbox.msg('note_maybe_sent') : String(error?.message ?? error).slice(0, 500), ...(unsure ? { maybe_sent: 1 } : {}) });
       return { error: String(error?.message ?? error) };
     }
   }
@@ -269,9 +281,10 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
     // Your edit is yours to send, but the code checks still run and show up as warnings.
     const job = getJob(db, app.jobId);
     const warnings = [...truthProblems(facts, merged, job), ...formatProblems(merged)];
-    setApp(id, { draft: merged, review: { ...app.review, edited: true, editWarnings: warnings } });
+    // The old PDFs go first: a failed or slow rebuild leaves nothing that could be sent.
+    if (!setAppIf(id, app.status, { draft: merged, review: { ...app.review, edited: true, editWarnings: warnings }, pdf_path: null })) return { error: 'busy' };
     await producePdfs(id, { facts, draft: merged });
-    setApp(id, { status: 'queued', error: '' });
+    setAppIf(id, app.status, { status: 'queued', error: '' });
     return { application: getApplication(id), warnings };
   }
 
@@ -296,7 +309,7 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
     for (const r of db.prepare('SELECT id, status FROM applications WHERE status IN (\'writing\', \'sending\', \'form_open\')').all()) {
       if (r.status === 'writing') enqueue(r.id);
       else if (r.status === 'sending') {
-        setApp(r.id, { status: 'failed', error: inbox.msg('note_send_interrupted') });
+        setApp(r.id, { status: 'failed', error: inbox.msg('note_send_interrupted'), maybe_sent: 1 });
         inbox.add({ kind: 'failed', applicationId: r.id, code: 'send_interrupted' });
       } else setApp(r.id, { status: 'queued', error: inbox.msg('note_form_restart') });
     }

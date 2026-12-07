@@ -1,14 +1,20 @@
 // HTTP API. One small route table; every write checks the Origin.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { checkAccess, hostOf, isLocalRequest, logout, requireSameOrigin, signIn } from './auth.js';
-import { readBody, readJson, sendFile, sendJson, serveStatic } from './http.js';
+import { disposition, readBody, readJson, sendFile, sendJson, serveStatic } from './http.js';
 import { verifyEvents, listEvents } from './events.js';
-import { getFacts, saveFacts } from './facts.js';
+import { getFacts, normalizeFacts, saveFacts } from './facts.js';
 import { MAX_RESUME_BYTES, latestResume, storeResume } from './resume.js';
 import { importPosting } from './import.js';
 import { prepSheet, writeFollowUp } from './agents/coach.js';
+import { DEFAULT_RUN, composioLink, gmailStatus } from './composio.js';
+import { EFFORTS } from './cli-ai.js';
 import { semanticFit } from './agents/fit.js';
+import { CODES } from '../web/countries.js';
+import { atsScore, factsText } from './ats.js';
+import { translateResume } from './agents/translate.js';
+import { coachChat, fixResume, mergeFacts, reviewResume, unknownNumbers } from './agents/studio.js';
 import { funnel } from './stats.js';
 import { buildIcs } from './calendar.js';
 import { skillGap } from './scoring.js';
@@ -16,11 +22,18 @@ import { JOB_STATES, deleteJob, dueFollowUps, getJob, listJobs, rescoreAll, upda
 import { allSettings, getSetting, setSetting } from './settings.js';
 import { AiNotConfigured, LimitReached, PROVIDER_PRESETS, deleteProvider, listProviders, saveProvider, spentToday } from './ai.js';
 import { deleteSite, getSite, listSites, saveSite, searchSite, siteFromInput } from './sites/index.js';
-import { deleteTemplate, getTemplate, listTemplates, saveTemplate } from './templates.js';
+import { deleteTemplate, documentData, getTemplate, listTemplates, render, renderPdf, saveTemplate } from './templates.js';
 import { listApplications, APP_STATUSES } from './agents/pipeline.js';
 import { createSearchQueue, listSearches, runSearch } from './agents/scout.js';
 import { parseResume } from './agents/parse.js';
-import { recipientCheck, sentToday } from './agents/sender.js';
+import { documentName, recipientCheck, sentToday } from './agents/sender.js';
+
+const SAMPLE = normalizeFacts({
+  contact: { name: 'Sample Person', email: 'sample@example.com', phone: '+000 000 000', city: 'Your city' }, headline: 'This is an example: fill your profile to see yours',
+  summary: 'A short profile of two or three lines about what you do and what you want.',
+  experience: [{ title: 'Job title', company: 'Company', start: '2025', end: '2026', bullets: ['What you built or changed, and the result.', 'A second line that starts with a verb.'] }],
+  education: [{ degree: 'Degree', school: 'School', start: '2022', end: '2025' }], skills: ['Skill one', 'Skill two', 'Skill three'], languages: [{ name: 'English', level: 'good' }],
+});
 
 export function createApp(ctx) {
   const { db, ai, secrets, browser, inbox, pipeline, mailbox, takeover, push, webDir, artifactsDir, access, log = defaultLog } = ctx;
@@ -88,6 +101,114 @@ export function createApp(ctx) {
     return null;
   });
 
+  // --- resume studio ----------------------------------------------------------
+  const studioText = (source) => (source === 'file' ? latestResume(db)?.text ?? '' : factsText(getFacts(db).facts));
+  const chatLog = () => getSetting(db, 'studioChat') ?? [];
+  route('POST', /^\/api\/studio\/score$/, async (req) => {
+    const body = await readJson(req);
+    const text = studioText(body.source);
+    return text.trim() ? [200, atsScore(text, String(body.job ?? '').slice(0, 20_000))] : [422, { error: 'no_resume_text' }];
+  });
+  route('POST', /^\/api\/studio\/review$/, async (req) => {
+    const body = await readJson(req);
+    const text = studioText(body.source);
+    return text.trim() ? [200, await reviewResume(ai, { text, jobText: String(body.job ?? '') })] : [422, { error: 'no_resume_text' }];
+  });
+  // Read the uploaded file into the profile: only adds and updates, and you can still edit it all under Profile.
+  route('POST', /^\/api\/studio\/fix$/, async (req) => {
+    const { job = '' } = await readJson(req);
+    const { facts, version } = getFacts(db);
+    const before = atsScore(factsText(facts), job);
+    const fixed = await fixResume(ai, { facts, jobText: job, lost: before.parts.filter((p) => p.points < p.max).map((p) => p.id) });
+    setSetting(db, 'studioFix', { facts: fixed.facts, version });
+    return [200, { changes: fixed.changes, before: before.score, after: atsScore(factsText(fixed.facts), job).score }];
+  });
+  route('POST', /^\/api\/studio\/fix\/apply$/, () => {
+    const fix = getSetting(db, 'studioFix');
+    // The stored version makes this fail if the profile was edited after the rewrite.
+    const saved = fix ? saveFacts(db, fix) : null;
+    return saved?.status === 'ok' ? [200, saved] : [409, { error: 'version_conflict' }];
+  });
+  route('POST', /^\/api\/studio\/import$/, async () => {
+    const text = latestResume(db)?.text;
+    if (!text) return [422, { error: 'no_resume_text' }];
+    const parsed = await parseResume(ai, text);
+    const { facts, version } = getFacts(db);
+    // A hand-edited entry wins over what the file says: the file only fills what is missing.
+    const m = mergeFacts(parsed, facts);
+    const read = Object.fromEntries(['contact', 'headline', 'summary', 'targetTitles', 'skills', 'experience', 'education', 'projects', 'certificates', 'languages'].map((k) => [k, m[k]]));
+    const saved = saveFacts(db, { facts: { ...facts, ...read, reviewed: false }, version });
+    return saved.status === 'ok' ? [200, saved] : [409, { error: 'version_conflict' }];
+  });
+  route('GET', /^\/api\/studio\/chat$/, () => [200, { messages: chatLog() }]);
+  route('DELETE', /^\/api\/studio\/chat$/, () => { setSetting(db, 'studioChat', []); return [204, null]; });
+  route('POST', /^\/api\/studio\/chat$/, async (req) => {
+    const message = String((await readJson(req)).message ?? '').trim().slice(0, 4000);
+    if (!message) return [422, { error: 'message_required' }];
+    const { facts } = getFacts(db);
+    const resumeText = latestResume(db)?.text ?? '';
+    const history = chatLog();
+    const { reply, add } = await coachChat(ai, { facts, resumeText, history, message });
+    const known = [JSON.stringify(facts), resumeText, message, ...history.filter((m) => m.role === 'you').map((m) => m.text)].join(' ');
+    const messages = [...chatLog(), { role: 'you', text: message }, { role: 'coach', text: reply, add, unknown: add ? unknownNumbers(add, known) : [] }].slice(-60);
+    setSetting(db, 'studioChat', messages);
+    return [200, { messages }];
+  });
+  route('POST', /^\/api\/studio\/apply$/, async (req) => {
+    const index = Number((await readJson(req)).index);
+    const messages = chatLog();
+    const item = messages[index];
+    if (!item?.add || item.added) return [404, { error: 'not_found' }];
+    const { facts, version } = getFacts(db);
+    const saved = saveFacts(db, { facts: mergeFacts(facts, item.add), version });
+    if (saved.status !== 'ok') return [409, { error: 'version_conflict' }];
+    item.added = true;
+    setSetting(db, 'studioChat', messages);
+    rescoreAll(db, { facts: saved.facts, weights: getSetting(db, 'weights') });
+    return [200, { facts: saved.facts }];
+  });
+  // One model call per language and version of the profile; after that it comes from the store.
+  async function inLanguage(resume, lang) {
+    const hash = createHash('sha256').update(JSON.stringify(resume)).digest('hex');
+    const store = getSetting(db, 'resumeTranslations') ?? {};
+    if (store[lang]?.hash === hash) return store[lang].resume;
+    const translated = await translateResume(ai, resume, lang);
+    setSetting(db, 'resumeTranslations', { ...(getSetting(db, 'resumeTranslations') ?? {}), [lang]: { hash, resume: translated } });
+    return translated;
+  }
+  const profileDocument = async (url) => {
+    const template = getTemplate(db, url.searchParams.get('template'));
+    if (!template || template.kind !== 'resume') return null;
+    let { facts } = getFacts(db);
+    // An empty profile would print a blank page: the preview shows a made-up person instead, never the download.
+    const empty = !facts.contact.name && !facts.experience.length && !facts.education.length;
+    if (empty) facts = SAMPLE;
+    const lang = url.searchParams.get('lang');
+    const { headline, summary, experience, education, projects, certificates, languages } = facts;
+    let resume = { headline, summary, skills: facts.skills.map((s) => s.name), experience, education, projects, certificates, languages };
+    if (!empty && (lang === 'en' || lang === 'fr')) resume = await inLanguage(resume, lang);
+    const data = documentData({ facts, draft: { resume }, language: lang });
+    return { template, data, empty };
+  };
+  route('GET', /^\/api\/studio\/preview$/, async (req, res, url) => {
+    const doc = await profileDocument(url);
+    if (!doc || doc.template.format !== 'html') return [404, { error: 'not_found' }];
+    // A template is a file you may have uploaded: no scripts, nothing loaded from anywhere.
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'; sandbox allow-same-origin" });
+    res.end(render(doc.template.body, doc.data).replace('<style>', '<style>html{background:#fff;padding:24px}'));
+    return null;
+  });
+  route('GET', /^\/api\/studio\/resume\.pdf$/, async (req, res, url) => {
+    const doc = await profileDocument(url);
+    if (!doc) return [404, { error: 'not_found' }];
+    if (doc.empty) return [422, { error: 'profile_empty' }];
+    const pdf = await renderPdf(doc.template, doc.data);
+    res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': disposition('attachment', documentName(doc.data.contact.name, 'CV', ['en', 'fr'].includes(url.searchParams.get('lang')) ? url.searchParams.get('lang') : '')), 'cache-control': 'no-store' });
+    res.end(pdf);
+    return null;
+  });
+
   // --- jobs -----------------------------------------------------------------
   route('GET', /^\/api\/jobs$/, (req, res, url) => [200, listJobs(db, Object.fromEntries(url.searchParams))]);
   route('POST', /^\/api\/jobs$/, async (req) => {
@@ -146,11 +267,12 @@ export function createApp(ctx) {
     const kind = ['job', 'internship', 'any'].includes(body.kind) ? body.kind : 'any';
     const enabled = listSites(db).filter((s) => s.enabled).length;
     if (!enabled && !body.siteIds) return [422, { error: 'no_sites_enabled', message: 'Turn on at least one site in Sites.' }];
+    const countries = [...new Set(Array.isArray(body.countries) ? body.countries : [])].filter((c) => CODES.includes(c)).slice(0, 20);
     const key = randomUUID();
     const queued = searchQueue.busy();
     searches.set(key, { query, status: queued ? 'queued' : 'running', site: '' });
     if (queued) inbox.add({ kind: 'search_queued', code: 'search_queued', params: { query }, silent: true });
-    searchQueue.add(query, () => runSearch({ db, deps: { ai, browser, inbox, takeover, searchQueue }, query, location: String(body.location ?? '').slice(0, 100), kind, siteIds: body.siteIds,
+    searchQueue.add(query, () => runSearch({ db, deps: { ai, browser, inbox, takeover, searchQueue }, query, location: String(body.location ?? '').slice(0, 100), countries, kind, siteIds: body.siteIds,
       onProgress: (p) => searches.set(key, { query, status: 'running', site: p.site }) }))
       .then(({ summary }) => {
         const started = pipeline.autoStart();
@@ -178,7 +300,7 @@ export function createApp(ctx) {
   });
   route('POST', /^\/api\/applications\/([\w-]+)\/(approve|reject|sent|retry)$/, async (req, res, url, [id, action]) => {
     if (action === 'approve') {
-      const result = await pipeline.send(id);
+      const result = await pipeline.send(id, { force: (await readJson(req)).force === true });
       return [result.error ? 409 : 200, result];
     }
     if (action === 'reject') return wrap(pipeline.reject(id));
@@ -192,16 +314,22 @@ export function createApp(ctx) {
     const mail = getSetting(db, 'mail');
     return [200, { provider: mail.provider, syncMinutes: mail.syncMinutes, lastSync: mail.lastSync }];
   });
+  route('GET', /^\/api\/mail\/connection$/, async () => [200, await gmailStatus(ctx.composioRun ?? DEFAULT_RUN)]);
+  route('POST', /^\/api\/mail\/connect$/, async () => {
+    try { return [200, { url: await (ctx.composioLink ?? composioLink)() }]; } catch (error) { return [502, { error: 'mail_connect_failed', detail: String(error.message).slice(0, 300) }]; }
+  });
   route('POST', /^\/api\/mail\/sync$/, async () => {
     try { return [200, await mailbox.sync()]; } catch (error) { return [502, { error: 'mail_sync_failed', detail: String(error.message).slice(0, 300) }]; }
   });
   route('GET', /^\/api\/applications\/([\w-]+)\/mail$/, (req, res, url, [id]) => [200, { messages: mailbox.list(id) }]);
   route('PUT', /^\/api\/applications\/([\w-]+)\/draft$/, async (req, res, url, [id]) => wrap(await pipeline.editDraft(id, (await readJson(req)).draft ?? {})));
-  route('GET', /^\/api\/applications\/([\w-]+)\/(resume|letter)\.pdf$/, (req, res, url, [id, which]) => {
+  route('GET', /^\/api\/applications\/([\w-]+)\/(resume|resume-alt|letter)\.pdf$/, (req, res, url, [id, which]) => {
     const app = pipeline.getApplication(id);
     if (!app?.pdfPath) return [404, { error: 'not_found' }];
-    const file = which === 'resume' ? app.pdfPath : app.pdfPath.replace(/-resume\.pdf$/, '-letter.pdf');
-    sendFile(res, file, { filename: `${which}.pdf`, contentType: 'application/pdf' });
+    const file = app.pdfPath.replace(/-resume\.pdf$/, `-${which}.pdf`);
+    const main = app.draft?.language === 'fr' ? 'fr' : 'en';
+    const language = which === 'resume-alt' ? (main === 'fr' ? 'en' : 'fr') : main;
+    sendFile(res, file, { filename: documentName(getFacts(db).facts.contact.name, which === 'letter' ? 'Letter' : 'CV', language), contentType: 'application/pdf' });
     return null;
   });
   route('POST', /^\/api\/pipeline\/resume$/, () => [200, { resumed: pipeline.resumePaused() }]);
@@ -327,6 +455,7 @@ export function createApp(ctx) {
     const providers = listProviders(db, secrets);
     for (const [name, choice] of Object.entries(agents)) {
       const model = providers.find((p) => p.id === choice.providerId)?.models.find((m) => m.id === choice.model);
+      if (providers.find((p) => p.id === choice.providerId)?.format.endsWith('-cli')) continue;
       if (choice.model && (!model || (!model.inPrice && !model.outPrice))) out.push({ code: 'price_missing', agent: name, model: choice.model });
     }
     return out;
@@ -383,12 +512,13 @@ export function createApp(ctx) {
         dailySpend: spend, dailyApplications: apps == null ? null : Math.round(apps),
         maxRounds: Math.round(num(l.maxRounds, 1, 20) ?? 5), minScore: Math.round(num(l.minScore, 0, 100) ?? 60), autoWrite: l.autoWrite !== false,
         maxAutoStart: Math.round(num(l.maxAutoStart, 1, 100) ?? 10),
+        dailyCliCalls: l.dailyCliCalls === undefined ? getSetting(db, 'limits').dailyCliCalls : num(l.dailyCliCalls, 0, 10_000),
       });
     }
     if (input.agents) {
       const agents = getSetting(db, 'agents');
       for (const name of ['scout', 'writer', 'reviewer']) {
-        if (input.agents[name]) agents[name] = { providerId: String(input.agents[name].providerId ?? ''), model: String(input.agents[name].model ?? '').slice(0, 120) };
+        if (input.agents[name]) agents[name] = { providerId: String(input.agents[name].providerId ?? ''), model: String(input.agents[name].model ?? '').slice(0, 120), effort: EFFORTS.includes(input.agents[name].effort) ? input.agents[name].effort : '' };
       }
       setSetting(db, 'agents', agents);
     }

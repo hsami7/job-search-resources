@@ -32,10 +32,10 @@ export function createSearchQueue() {
   };
 }
 
-export async function runSearch({ db, deps, query, location = '', kind = 'any', siteIds, forceBrowser = false, onProgress = () => {} }) {
+export async function runSearch({ db, deps, query, location = '', countries = [], kind = 'any', siteIds, forceBrowser = false, onProgress = () => {} }) {
   const id = randomUUID();
   const started = now();
-  db.prepare("INSERT INTO searches (id, query, location, kind, status, started_at) VALUES (?, ?, ?, ?, 'running', ?)").run(id, query, location, kind, started);
+  db.prepare("INSERT INTO searches (id, query, location, kind, status, started_at) VALUES (?, ?, ?, ?, 'running', ?)").run(id, query, [location, ...countries].filter(Boolean).join(', '), kind, started);
   const { facts } = getFacts(db);
   const weights = getSetting(db, 'weights');
   const sites = listSites(db).filter((s) => (siteIds ? siteIds.includes(s.id) : s.enabled));
@@ -48,11 +48,11 @@ export async function runSearch({ db, deps, query, location = '', kind = 'any', 
     try {
       // After you clear a block in "Take control", search that site again in the browser.
       const retry = (blockedSite) => {
-        const again = () => runSearch({ db, deps, query, location, kind, siteIds: [blockedSite.id], forceBrowser: true });
+        const again = () => runSearch({ db, deps, query, location, countries, kind, siteIds: [blockedSite.id], forceBrowser: true });
         return (deps.searchQueue ? deps.searchQueue.add(`${query} (${blockedSite.name})`, again) : again())
           .then(({ summary: done }) => deps.inbox?.add({ kind: 'search_done', code: 'site_again', params: { name: blockedSite.name, found: done.found, created: done.created } }));
       };
-      const postings = await searchSite(site, { query: q, location, forceBrowser }, { ...deps, retry });
+      const postings = await searchSite(site, { query: q, location, countries, forceBrowser }, { ...deps, retry });
       for (const p of postings) {
         const result = upsertPosting(db, site.id, p, { facts, weights });
         if (!result) continue;
@@ -102,7 +102,7 @@ export async function enrich(db, deps, jobId) {
   const { data } = await deps.ai.chatJson('scout', {
     system: `You extract structured data from one job or internship posting. ${UNTRUSTED_RULE}
 Return only JSON: {"description":"the full posting text, cleaned, max 6000 characters","skills":["required or preferred skills"],"contract":"","salary":"","remote":"","kind":"job|internship","language":"en|fr","applyEmail":"email address to send the application to, if the posting says so, else empty","deadline":"YYYY-MM-DD only if the posting states a closing date, else empty","company":"the hiring company, only if the posting names it, else empty","location":"city, only if stated, else empty"}`,
-    user: `Title: ${job.title}\nCompany: ${job.company}\n${untrusted('posting', text.slice(0, 30_000))}`,
+    user: untrusted('posting', `Title: ${job.title}\nCompany: ${job.company}\n${text.slice(0, 30_000)}`),
     maxTokens: 3000,
   });
   const { facts } = getFacts(db);
@@ -115,7 +115,8 @@ Return only JSON: {"description":"the full posting text, cleaned, max 6000 chara
     kind: data?.kind === 'internship' ? 'internship' : job.kind,
     language: data?.language,
     // The address the site itself gave wins over one the AI read from the text.
-    applyEmail: job.applyEmail || data?.applyEmail || '',
+    // ...and one the AI returned counts only if it is really written in the posting.
+    applyEmail: job.applyEmail || (data?.applyEmail && String(text).toLowerCase().includes(String(data.applyEmail).toLowerCase()) ? data.applyEmail : ''),
     deadline: data?.deadline || job.deadline,
     company: typeof data?.company === 'string' ? data.company.slice(0, 200) : '',
     location: typeof data?.location === 'string' ? data.location.slice(0, 200) : '',

@@ -6,7 +6,7 @@ import { now } from './db.js';
 import { logEvent } from './events.js';
 import { getSetting, setSetting } from './settings.js';
 import { DEFAULT_RUN, gmailFetch, pick } from './composio.js';
-import { registrableDomain } from './agents/sender.js';
+import { BOARD_DOMAINS, FREE_MAIL, registrableDomain } from './agents/sender.js';
 import { getJob, updateJob } from './jobs.js';
 
 const RULES = [
@@ -63,7 +63,9 @@ export function matchApplication(db, msg) {
   if (!msg.sender) return null;
   const domain = registrableDomain(msg.sender.split('@')[1]);
   const rows = db.prepare("SELECT a.id, j.apply_email FROM applications a JOIN jobs j ON j.id = a.job_id WHERE a.status = 'sent' AND j.apply_email != '' ORDER BY a.sent_at DESC").all();
-  return rows.find((r) => registrableDomain(String(r.apply_email).split('@')[1]) === domain)?.id ?? null;
+  // Anyone can have an address on gmail.com or a job board, so there only the very address we wrote to counts.
+  const shared = FREE_MAIL.has(domain) || BOARD_DOMAINS.has(domain);
+  return rows.find((r) => (shared ? String(r.apply_email).toLowerCase() === msg.sender : registrableDomain(String(r.apply_email).split('@')[1]) === domain))?.id ?? null;
 }
 
 export function createMailbox({ db, inbox, run = DEFAULT_RUN, log = () => {} }) {

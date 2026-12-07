@@ -67,7 +67,8 @@ test('approve: email offers are sent with the PDFs and the job moves to applied'
   const result = await ctx.pipeline.send(application.id);
   assert.equal(result.status, 'sent');
   assert.equal(ctx.sent[0].to, 'hr@acme.example');
-  assert.equal(ctx.sent[0].attachments.length, 2);
+  assert.equal(ctx.sent[0].attachments.length, 3);
+  assert.deepEqual(ctx.sent[0].attachments.map((a) => a.filename), ['Sami_Test_CV_EN.pdf', 'Sami_Test_CV_FR.pdf', 'Sami_Test_Letter_EN.pdf']);
   assert.equal(getJob(ctx.db, job.id).state, 'applied');
 });
 

@@ -53,7 +53,7 @@ test('composio provider: sends through GMAIL_SEND_EMAIL with both PDFs and remem
   assert.equal(ctx.sent.length, 0, 'SMTP is not used');
   assert.equal(calls[0].slug, 'GMAIL_SEND_EMAIL');
   assert.equal(calls[0].args.recipient_email, 'hr@acme.com');
-  assert.equal(calls[0].args.attachment.length, 2);
+  assert.equal(calls[0].args.attachment.length, 3);
   assert.equal(ctx.pipeline.getApplication(application.id).threadId, 'th-1');
 });
 
@@ -98,4 +98,14 @@ test('retry or reject while sending is refused (no double send)', async () => {
   assert.deepEqual(ctx.pipeline.reject(application.id), { error: 'busy' });
   release();
   assert.equal((await sending).status, 'sent');
+});
+
+test('gmail connect: only an https composio.dev link is passed on; the status says connected or why not', async () => {
+  const { linkUrl, gmailStatus } = await import('../server/composio.js');
+  assert.equal(linkUrl('note\n{"redirect_url":"https://connect.composio.dev/link/lk_x"}'), 'https://connect.composio.dev/link/lk_x');
+  for (const bad of ['https://evil.example/link', 'http://connect.composio.dev/x', 'https://composio.dev.evil.example/x', 'javascript:alert(1)']) {
+    assert.throws(() => linkUrl(JSON.stringify({ redirect_url: bad })), undefined, bad);
+  }
+  assert.deepEqual(await gmailStatus(async () => ({ data: { emailAddress: 'a@b.c' } })), { connected: true, email: 'a@b.c' });
+  assert.equal((await gmailStatus(async () => { throw new Error('No active connection'); })).connected, false);
 });
