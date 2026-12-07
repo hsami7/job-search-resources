@@ -17,11 +17,13 @@ import { runWriter } from './writer.js';
 import { MANUAL_ONLY, applyEntryUrl, atsOf, canSendMore, prefillForm, readAnswers, recipientCheck, sendEmail } from './sender.js';
 import { formatProblems, truthProblems } from './truth.js';
 import { assertPublicUrl } from '../sites/web.js';
+import { checkLive } from '../liveness.js';
 
 export const APP_STATUSES = Object.freeze(['writing', 'paused', 'needs_you', 'queued', 'sending', 'form_open', 'sent', 'failed', 'rejected']);
 const ACTIVE = new Set(['writing', 'queued', 'sending', 'form_open', 'sent']);
 
-export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outDir, render = renderPdf, mailer, composio }) {
+export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outDir, render = renderPdf, mailer, composio, liveFetch }) {
+  const warnedClosed = new Set(); // a closed-looking posting is flagged once; asking again means "write anyway"
   const queue = [];
   let running = false;
   let idle = Promise.resolve();
@@ -106,6 +108,14 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
     const maxRounds = Math.min(Math.max(Number(limits.maxRounds) || 5, 1), 20);
     try {
       let job = getJob(db, app.jobId);
+      if (job.applyUrl && !warnedClosed.has(`write:${id}`)) {
+        const live = await checkLive(job.applyUrl, { fetchImpl: liveFetch });
+        if (live.live === false) {
+          warnedClosed.add(`write:${id}`);
+          if (setAppIf(id, 'writing', { status: 'needs_you', error: inbox.msg('note_closed', { reason: live.reason }) })) inbox.add({ kind: 'review_failed', applicationId: id, code: 'posting_closed', params: { title: job.title, reason: live.reason } });
+          return;
+        }
+      }
       if (!job.enriched) job = (await enrich(db, { ai, browser, inbox }, job.id)) ?? job;
       let feedback = [];
       const rounds = [];
@@ -181,6 +191,10 @@ export function createPipeline({ db, ai, secrets, browser, inbox, takeover, outD
     const letterPath = app.pdfPath.replace(/-resume\.pdf$/, '-letter.pdf');
     if (!setAppIf(id, app.status, { status: 'sending' })) return { error: 'not_ready' };
     try {
+      if (job.applyUrl && !warnedClosed.has(`send:${id}`)) {
+        const live = await checkLive(job.applyUrl, { fetchImpl: liveFetch });
+        if (live.live === false) { warnedClosed.add(`send:${id}`); setAppIf(id, 'sending', { status: app.status }); return { error: 'posting_closed', message: inbox.msg('note_closed', { reason: live.reason }) }; }
+      }
       if (job.applyEmail) {
         const sent = await sendEmail({ db, secrets, transportFactory: mailer, ...(composio ? { composio } : {}) }, { job, facts, draft: app.draft, pdfPath: app.pdfPath, letterPdfPath: letterPath });
         // The Gmail thread lets the mailbox sync match the employer's reply to this application.

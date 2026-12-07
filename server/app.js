@@ -7,6 +7,7 @@ import { verifyEvents, listEvents } from './events.js';
 import { getFacts, saveFacts } from './facts.js';
 import { MAX_RESUME_BYTES, latestResume, storeResume } from './resume.js';
 import { importPosting } from './import.js';
+import { prepSheet, writeFollowUp } from './agents/coach.js';
 import { JOB_STATES, deleteJob, dueFollowUps, getJob, listJobs, rescoreAll, updateJob, upsertPosting } from './jobs.js';
 import { allSettings, getSetting, setSetting } from './settings.js';
 import { AiNotConfigured, LimitReached, PROVIDER_PRESETS, deleteProvider, listProviders, saveProvider, spentToday } from './ai.js';
@@ -109,6 +110,17 @@ export function createApp(ctx) {
     return [200, result];
   });
   route('DELETE', /^\/api\/jobs\/([\w-]+)$/, (req, res, url, [id]) => (deleteJob(db, id) ? [204, null] : [404, { error: 'not_found' }]));
+  route('POST', /^\/api\/jobs\/([\w-]+)\/followup$/, async (req, res, url, [id]) => {
+    const job = getJob(db, id);
+    if (!job) return [404, { error: 'not_found' }];
+    const body = await readJson(req);
+    return [200, await writeFollowUp(ai, { facts: getFacts(db).facts, job, kind: body.kind === 'thanks' ? 'thanks' : 'followup', language: body.language })];
+  });
+  route('POST', /^\/api\/jobs\/([\w-]+)\/prep$/, async (req, res, url, [id]) => {
+    const job = getJob(db, id);
+    if (!job) return [404, { error: 'not_found' }];
+    return [200, await prepSheet(ai, { facts: getFacts(db).facts, job })];
+  });
   route('POST', /^\/api\/jobs\/([\w-]+)\/apply$/, async (req, res, url, [id]) => {
     const body = await readJson(req);
     const result = pipeline.start(id, { force: Boolean(body.force) });

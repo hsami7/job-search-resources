@@ -72,7 +72,7 @@ export function fakeVendor(script = {}) {
   return { fetchImpl, calls };
 }
 
-export function setup({ vendor = fakeVendor(), facts = FACTS, limits = {}, composio } = {}) {
+export function setup({ vendor = fakeVendor(), facts = FACTS, limits = {}, composio, liveFetch } = {}) {
   const db = openDb(':memory:');
   seedSites(db);
   seedTemplates(db);
@@ -95,7 +95,7 @@ export function setup({ vendor = fakeVendor(), facts = FACTS, limits = {}, compo
   };
   const takeover = createTakeover({ inbox });
   const outDir = mkdtempSync(path.join(os.tmpdir(), 'jobpilot-test-'));
-  const pipeline = createPipeline({ db, ai, secrets, browser, inbox, takeover, outDir, render: async () => Buffer.from('%PDF-1.4 fake'), mailer, composio });
+  const pipeline = createPipeline({ db, ai, secrets, browser, inbox, takeover, outDir, render: async () => Buffer.from('%PDF-1.4 fake'), mailer, composio, liveFetch: liveFetch ?? (async () => new Response('<p>Node.js developer wanted</p>', { status: 200 })) });
   return { db, secrets, ai, inbox, pipeline, takeover, vendor, sent, notes, browser, pages, outDir, providerId: id };
 }
 

@@ -258,6 +258,20 @@ async function jobDetail(id) {
   const { job, applicationId } = res.body;
   const notes = h('textarea', { value: job.notes });
   const stateSel = select(job.state, JOB_STATES.map((s) => [s, t(`state_${s}`)]), { onchange: async (e) => { const r = await api(`/api/jobs/${id}`, { method: 'PATCH', body: { state: e.target.value } }); toast(r.ok ? t('saved') : errorText(r)); } });
+  const coachOut = h('div');
+  const coach = (label, path, body, show) => h('button', { class: 'ghost small', onclick: async (e) => {
+    e.target.disabled = true; e.target.textContent = t('loading');
+    const r = await api(`/api/jobs/${id}/${path}`, { method: 'POST', body });
+    e.target.disabled = false; e.target.textContent = label;
+    if (!r.ok) return toast(errorText(r));
+    coachOut.replaceChildren(show(r.body));
+  } }, label);
+  const showDraft = (r) => h('div', { class: 'panel' }, h('h2', { text: r.draft.subject }), h('textarea', { rows: 8, value: r.draft.body }),
+    r.warnings.length ? h('ul', { class: 'notice small' }, r.warnings.map((w) => h('li', { text: `${w.issue} → ${w.fix}` }))) : null);
+  const showPrep = (r) => h('div', { class: 'panel' }, h('h2', { text: t('prepTitle') }), r.brief ? h('p', { class: 'muted', text: r.brief }) : null,
+    r.questions.map((q) => h('details', {}, h('summary', { text: q.question }), h('p', { class: 'small muted', text: q.why }), h('p', { text: q.answer }), q.gap ? h('p', { class: 'notice small', text: q.gap }) : null)),
+    r.askThem.length ? h('div', {}, h('h3', { text: t('askThem') }), h('ul', {}, r.askThem.map((x) => h('li', { text: x })))) : null,
+    r.warnings.length ? h('ul', { class: 'notice small' }, r.warnings.map((w) => h('li', { text: `${w.issue} → ${w.fix}` }))) : null);
   render(
     h('h1', { text: job.title }),
     h('div', { class: 'panel' },
@@ -269,6 +283,7 @@ async function jobDetail(id) {
         h('span', { class: 'small muted', text: `${t('applyBy')}: ${job.applyEmail || (job.applyUrl ? new URL(job.applyUrl).host : '—')}` })),
       h('div', { class: 'fields' }, field('state', stateSel)),
       field('notes', notes), h('button', { class: 'ghost small', onclick: async () => { const r = await api(`/api/jobs/${id}`, { method: 'PATCH', body: { notes: notes.value } }); toast(r.ok ? t('saved') : errorText(r)); } }, t('save'))),
+    h('div', { class: 'panel' }, h('div', { class: 'row' }, coach(t('followUpDraft'), 'followup', { kind: 'followup' }, showDraft), coach(t('thanksDraft'), 'followup', { kind: 'thanks' }, showDraft), coach(t('prepSheet'), 'prep', {}, showPrep)), coachOut),
     h('div', { class: 'panel' }, h('h2', { text: t('why') }),
       h('table', {}, job.scoreParts.map((p) => h('tr', {}, h('td', { text: p.part }), h('td', { text: `${p.points}/${p.max}` }), h('td', { class: 'muted', text: p.why }))))),
     job.sources?.length ? h('div', { class: 'panel' }, h('h2', { text: t('foundOn') }), job.sources.map((s) => h('div', { class: 'small' }, `${s.siteId}: `, h('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer', text: s.url })))) : null,

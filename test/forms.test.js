@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chooseOption } from '../server/agents/sender.js';
 import { importPosting, parsePosting } from '../server/import.js';
 import { getFacts } from '../server/facts.js';
-import { setup } from './helpers.js';
+import { fakeVendor, setup } from './helpers.js';
 
 const facts = { contact: { country: 'Maroc', city: 'Casablanca' }, answers: { workPermit: 'Citoyen marocain, aucun permis requis', noticePeriod: 'Immédiate', availability: '1 month' } };
 
@@ -56,4 +56,42 @@ test('HTTP: a stored resume with no readable text gets its own message, not "upl
     const res = await fetch(`http://127.0.0.1:${server.address().port}/api/facts/parse`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     assert.equal(res.status, 422); assert.equal((await res.json()).error, 'resume_has_no_text');
   } finally { await new Promise((r) => server.close(r)); }
+});
+
+test('liveness: 404, a Greenhouse error redirect and a "position filled" page are closed; blocked or offline is unknown', async () => {
+  const { checkLive } = await import('../server/liveness.js');
+  const reply = (status, body = '', headers = {}) => async () => new Response(body, { status, headers });
+  assert.equal((await checkLive('https://jobs.lever.co/acme/1', { fetchImpl: reply(404) })).live, false);
+  assert.equal((await checkLive('https://boards.greenhouse.io/acme/jobs/1', { fetchImpl: async (u) => (String(u).includes('error=true') ? new Response('<p>jobs</p>') : new Response('', { status: 302, headers: { location: 'https://boards.greenhouse.io/acme?error=true' } })) })).live, false);
+  assert.equal((await checkLive('https://x.example/j', { fetchImpl: reply(200, '<p>Sorry, this position has been filled.</p>') })).live, false);
+  assert.equal((await checkLive('https://x.example/j', { fetchImpl: reply(200, '<p>Node.js developer wanted. Apply now.</p>') })).live, true);
+  assert.equal((await checkLive('https://x.example/j', { fetchImpl: reply(403) })).live, null);
+  assert.equal((await checkLive('https://www.linkedin.com/jobs/view/1', { fetchImpl: reply(404) })).live, null);
+});
+
+test('pipeline: a posting that looks closed is flagged once before any AI money is spent; asking again writes anyway', async () => {
+  const { GOOD_DRAFT, passVerdict, fakeVendor } = await import('./helpers.js');
+  const { upsertPosting } = await import('../server/jobs.js');
+  const ctx = setup({ vendor: fakeVendor({ writer: [GOOD_DRAFT], reviewer: [passVerdict] }), liveFetch: async () => new Response('gone', { status: 404 }) });
+  const job = upsertPosting(ctx.db, 'manual', { title: 'Node.js Developer', company: 'Acme', location: 'Casablanca', url: 'https://jobs.lever.co/acme/1', description: 'Node.js SQL' }, { facts: getFacts(ctx.db).facts, weights: {} }).job;
+  const { application } = ctx.pipeline.start(job.id); await ctx.pipeline.idle();
+  assert.equal(ctx.pipeline.getApplication(application.id).status, 'needs_you');
+  assert.equal(ctx.vendor.calls.length, 0, 'no AI call was made');
+  ctx.pipeline.start(job.id, { force: true }); await ctx.pipeline.idle();
+  assert.equal(ctx.pipeline.getApplication(application.id).status, 'queued');
+});
+
+test('coach: a follow-up that invents an employer is sent back once; prep answers are truth-checked', async () => {
+  const { writeFollowUp, prepSheet } = await import('../server/agents/coach.js');
+  const { upsertPosting } = await import('../server/jobs.js');
+  const lie = { subject: 'Suivi', body: 'Bonjour, ayant travaillé chez Google pendant des années, je me permets de relancer ma candidature pour le poste de Node.js Developer chez Acme.' };
+  const good = { subject: 'Suivi de candidature', body: 'Bonjour, je me permets de relancer ma candidature pour le poste de Node.js Developer chez Acme. Mon stage chez Acme sur une API REST utilisée par 3 équipes correspond à vos besoins. Cordialement.' };
+  const ctx = setup({ vendor: fakeVendor({ other: [lie, good] }) });
+  const job = upsertPosting(ctx.db, 'manual', { title: 'Node.js Developer', company: 'Acme', location: 'Casablanca', description: 'Node.js REST' }, { facts: getFacts(ctx.db).facts, weights: {} }).job;
+  const r = await writeFollowUp(ctx.ai, { facts: getFacts(ctx.db).facts, job });
+  assert.equal(ctx.vendor.calls.length, 2); assert.deepEqual(r.warnings, []); assert.match(r.draft.body, /Acme/);
+  const c2 = setup({ vendor: fakeVendor({ other: [{ questions: [{ question: 'Parlez-moi de vous', answer: 'J’ai passé trois ans chez Google.', gap: '' }, { question: 'Une API ?', answer: 'Built a REST API used by 3 teams at Acme.' }], askThem: ['Quelle stack ?'], brief: 'x' }] }) });
+  const j2 = upsertPosting(c2.db, 'manual', { title: 'Node.js Developer', company: 'Acme', location: 'Casablanca', description: 'Node.js REST' }, { facts: getFacts(c2.db).facts, weights: {} }).job;
+  const sheet = await prepSheet(c2.ai, { facts: getFacts(c2.db).facts, job: j2 });
+  assert.equal(sheet.questions.length, 2); assert.ok(sheet.warnings.some((w) => /Google/.test(w.issue)));
 });
